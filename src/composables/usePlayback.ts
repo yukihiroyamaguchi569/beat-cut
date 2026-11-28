@@ -79,11 +79,14 @@ function trackAudio(audio: HTMLAudioElement, state: PlaybackState): ReturnType<t
   // The browser may land the seek elsewhere than asked; show where it really is.
   audio.addEventListener('seeked', syncTime)
   audio.addEventListener('error', () => {
+    // Without this, `paused` can stay false and the next press of play would only pause.
+    audio.pause()
     state.playing.value = false
     ticker.stop()
     state.error.value = audio.error?.message || '曲を読めません'
   })
-  audio.addEventListener('loadedmetadata', () => {
+  // Fires when the metadata loads, and again if the length becomes known later.
+  audio.addEventListener('durationchange', () => {
     state.duration.value = audio.duration
   })
   return ticker
