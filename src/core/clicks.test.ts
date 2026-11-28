@@ -161,26 +161,26 @@ describe('outputDelay', () => {
 })
 
 describe('bookingDelay', () => {
-  it('takes the delay now when nothing is booked', () => {
-    expect(bookingDelay(undefined, 0.15, 0.005)).toBeCloseTo(0.15)
-    expect(bookingDelay(undefined, 0, 0.005)).toBe(0)
+  it('takes the delay now, unmoved, when nothing is booked', () => {
+    expect(bookingDelay(undefined, 0.15, 0.005)).toEqual({ delay: 0.15, moved: false })
+    expect(bookingDelay(undefined, 0, 0.005)).toEqual({ delay: 0, moved: false })
   })
 
   it('keeps the booked delay while the delay now stays within the tolerance', () => {
-    expect(bookingDelay(0.15, 0.153, 0.005)).toBeCloseTo(0.15)
-    expect(bookingDelay(0.15, 0.147, 0.005)).toBeCloseTo(0.15)
-    expect(bookingDelay(0.25, 0.25, 0.005)).toBeCloseTo(0.25)
+    expect(bookingDelay(0.15, 0.153, 0.005)).toEqual({ delay: 0.15, moved: false })
+    expect(bookingDelay(0.15, 0.147, 0.005)).toEqual({ delay: 0.15, moved: false })
+    expect(bookingDelay(0.25, 0.25, 0.005)).toEqual({ delay: 0.25, moved: false })
   })
 
   it('accepts a move of exactly the tolerance', () => {
-    expect(bookingDelay(0.25, 0.25 + 0.125, 0.125)).toBeCloseTo(0.25)
-    expect(bookingDelay(0.25, 0.25 - 0.125, 0.125)).toBeCloseTo(0.25)
+    expect(bookingDelay(0.25, 0.25 + 0.125, 0.125)).toEqual({ delay: 0.25, moved: false })
+    expect(bookingDelay(0.25, 0.25 - 0.125, 0.125)).toEqual({ delay: 0.25, moved: false })
   })
 
-  it('gives undefined once the delay grew or dropped beyond the tolerance', () => {
-    expect(bookingDelay(0.15, 0.16, 0.005)).toBeUndefined()
-    expect(bookingDelay(0.15, 0.14, 0.005)).toBeUndefined()
-    expect(bookingDelay(0, 0.2, 0.005)).toBeUndefined()
+  it('takes the delay now and says it moved once it grew or dropped beyond the tolerance', () => {
+    expect(bookingDelay(0.15, 0.16, 0.005)).toEqual({ delay: 0.16, moved: true })
+    expect(bookingDelay(0.15, 0.14, 0.005)).toEqual({ delay: 0.14, moved: true })
+    expect(bookingDelay(0, 0.2, 0.005)).toEqual({ delay: 0.2, moved: true })
   })
 })
 
@@ -209,7 +209,7 @@ interface Booked {
 /**
  * Runs the look-ahead scheduler as useClicks does, with the song and context clocks moving
  * together and the output delay given per song time. When the delay moves, clicks not yet played
- * are dropped and booking starts over. Returns the clicks that stay booked.
+ * are dropped and booking starts over on the same tick. Returns the clicks that stay booked.
  */
 function simulate(start: number, delayAt: (songNow: number) => number, lookahead: number) {
   const contextOffset = 50
@@ -218,12 +218,10 @@ function simulate(start: number, delayAt: (songNow: number) => number, lookahead
   let bookedDelay: number | undefined
   for (let songNow = start; songNow < 3; songNow += 0.025) {
     const contextNow = songNow + contextOffset
-    const delay = bookingDelay(bookedDelay, delayAt(songNow), 0.005)
-    if (delay === undefined) {
+    const { delay, moved } = bookingDelay(bookedDelay, delayAt(songNow), 0.005)
+    if (moved) {
       booked = booked.filter((b) => b.when < contextNow)
       until = undefined
-      bookedDelay = undefined
-      continue
     }
     bookedDelay = delay
     const due = dueClicks(beats, until, songNow + delay, lookahead)
@@ -287,6 +285,15 @@ describe('scheduling with an output delay', () => {
     const delayAt = (now: number): number => (now < 1.4 ? 0.05 : 0.2)
     const run = simulate(0, delayAt, 0.1)
     expect(run.booked.map((b) => b.beat)).toEqual([0.5, 1, 2, 2.5])
+    expectOnTheBeat(run, delayAt)
+  })
+
+  it('books a close beat again on the same tick the delay grows', () => {
+    // From 1.275 on, 0.21 s of delay leaves the beat at 1.5 to be booked on that tick; one tick
+    // later it would already be too close.
+    const delayAt = (now: number): number => (now < 1.27 ? 0.05 : 0.21)
+    const run = simulate(0, delayAt, 0.1)
+    expect(run.booked.map((b) => b.beat)).toEqual(beats)
     expectOnTheBeat(run, delayAt)
   })
 

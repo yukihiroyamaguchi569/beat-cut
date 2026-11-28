@@ -6,6 +6,7 @@ import {
   outputDelay,
   songInStep,
   songToContextTime,
+  type BookingDelay,
   type ClickMode,
   type ClockReading,
 } from '../core/clicks'
@@ -79,9 +80,10 @@ export function useClicks(
     lastReading = reading
     if (!inStep) return
     // Clicks already booked went out with the delay of their run; once it moves, they would sound
-    // off the beat, and booking on with the new one could book a beat twice. Start over instead.
-    const delay = output.delay(context)
-    if (delay === undefined) return dropBooked()
+    // off the beat, and booking on with the new one could book a beat twice. The output drops
+    // them, so book again from scratch, right away, as the song clock itself is still in step.
+    const { delay, moved } = output.delay(context)
+    if (moved) scheduledUntil = undefined
     // A click is heard `delay` after its booked time, so the earliest beat it can still meet is
     // the one heard `delay` from now; look ahead from there, however large the delay is.
     const due = dueClicks(clicked.value, scheduledUntil, songNow + delay, LOOKAHEAD)
@@ -139,12 +141,14 @@ function clickOutput() {
     /** The context while its clock runs. */
     running: (): AudioContext | undefined => (context?.state === 'running' ? context : undefined),
     /**
-     * Output delay to time new clicks with: the one booked clicks were timed with while the
-     * context's delay stays near it, or undefined once it moved and booked clicks are off the beat.
+     * Output delay to time new clicks with. Once the context's delay moved off the one booked
+     * clicks were timed with, those are dropped first.
      */
-    delay(running: AudioContext): number | undefined {
-      bookedDelay = bookingDelay(bookedDelay, outputDelay(running), DELAY_TOLERANCE)
-      return bookedDelay
+    delay(running: AudioContext): BookingDelay {
+      const next = bookingDelay(bookedDelay, outputDelay(running), DELAY_TOLERANCE)
+      if (next.moved) drop()
+      bookedDelay = next.delay
+      return next
     },
     /** Book one click at `when` on the context clock. */
     book(when: number): void {
