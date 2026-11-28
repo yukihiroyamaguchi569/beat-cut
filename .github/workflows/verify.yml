@@ -14,5 +14,7 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
+      - uses: astral-sh/setup-uv@v10.4.0
       - run: npm ci
+      - run: uv --directory server sync --frozen
       - run: npm run verify
