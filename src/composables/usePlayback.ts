@@ -10,6 +10,8 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
   const error = ref<string>()
   /** Counts seeks, so others can tell the play position jumped. */
   const seeks = ref(0)
+  /** Play position read from the element now, finer than `currentTime`, which follows frames. */
+  const position = (): number => audio.currentTime
   let url: string | undefined
   const ticker = trackAudio(audio, { currentTime, duration, playing, error })
 
@@ -36,8 +38,14 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
     { immediate: true },
   )
 
+  // The 'pause' event comes a moment later; say so now so booked clicks are dropped at once.
+  function pause(): void {
+    audio.pause()
+    playing.value = false
+  }
+
   function toggle(): void {
-    if (!audio.paused) return audio.pause()
+    if (!audio.paused) return pause()
     error.value = undefined
     audio.play().catch((e: unknown) => {
       playing.value = !audio.paused
@@ -53,18 +61,7 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
 
   onScopeDispose(release)
 
-  return {
-    currentTime,
-    duration,
-    playing,
-    error,
-    seeks,
-    /** Play position read from the element now, finer than `currentTime`, which follows frames. */
-    position: () => audio.currentTime,
-    toggle,
-    pause: () => audio.pause(),
-    seek,
-  }
+  return { currentTime, duration, playing, error, seeks, position, toggle, pause, seek }
 }
 
 interface PlaybackState {
