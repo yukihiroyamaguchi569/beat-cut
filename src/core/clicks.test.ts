@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   beatsInRange,
+  bookingDelay,
   clickBeats,
   dueClicks,
   outputDelay,
@@ -159,6 +160,30 @@ describe('outputDelay', () => {
   })
 })
 
+describe('bookingDelay', () => {
+  it('takes the delay now when nothing is booked', () => {
+    expect(bookingDelay(undefined, 0.15, 0.005)).toBeCloseTo(0.15)
+    expect(bookingDelay(undefined, 0, 0.005)).toBe(0)
+  })
+
+  it('keeps the booked delay while the delay now stays within the tolerance', () => {
+    expect(bookingDelay(0.15, 0.153, 0.005)).toBeCloseTo(0.15)
+    expect(bookingDelay(0.15, 0.147, 0.005)).toBeCloseTo(0.15)
+    expect(bookingDelay(0.25, 0.25, 0.005)).toBeCloseTo(0.25)
+  })
+
+  it('accepts a move of exactly the tolerance', () => {
+    expect(bookingDelay(0.25, 0.25 + 0.125, 0.125)).toBeCloseTo(0.25)
+    expect(bookingDelay(0.25, 0.25 - 0.125, 0.125)).toBeCloseTo(0.25)
+  })
+
+  it('gives undefined once the delay grew or dropped beyond the tolerance', () => {
+    expect(bookingDelay(0.15, 0.16, 0.005)).toBeUndefined()
+    expect(bookingDelay(0.15, 0.14, 0.005)).toBeUndefined()
+    expect(bookingDelay(0, 0.2, 0.005)).toBeUndefined()
+  })
+})
+
 describe('songToContextTime', () => {
   it('shifts song time by the gap between the clocks', () => {
     expect(songToContextTime(10.5, 10, 100, 0)).toBeCloseTo(100.5)
@@ -174,46 +199,108 @@ describe('songToContextTime', () => {
   })
 })
 
+interface Booked {
+  beat: number
+  when: number
+  contextNow: number
+  delay: number
+}
+
 /**
  * Runs the look-ahead scheduler as useClicks does, with the song and context clocks moving
- * together, and returns each booked beat with its booked time and the context time at booking.
+ * together and the output delay given per song time. When the delay moves, clicks not yet played
+ * are dropped and booking starts over. Returns the clicks that stay booked.
  */
-function simulate(start: number, delay: number, lookahead: number) {
+function simulate(start: number, delayAt: (songNow: number) => number, lookahead: number) {
   const contextOffset = 50
-  const booked: { beat: number; when: number; contextNow: number }[] = []
+  let booked: Booked[] = []
   let until: number | undefined
+  let bookedDelay: number | undefined
   for (let songNow = start; songNow < 3; songNow += 0.025) {
     const contextNow = songNow + contextOffset
+    const delay = bookingDelay(bookedDelay, delayAt(songNow), 0.005)
+    if (delay === undefined) {
+      booked = booked.filter((b) => b.when < contextNow)
+      until = undefined
+      bookedDelay = undefined
+      continue
+    }
+    bookedDelay = delay
     const due = dueClicks(beats, until, songNow + delay, lookahead)
     until = due.until
     for (const beat of due.beats) {
-      booked.push({ beat, when: songToContextTime(beat, songNow, contextNow, delay), contextNow })
+      const when = songToContextTime(beat, songNow, contextNow, delay)
+      booked.push({ beat, when, contextNow, delay })
     }
   }
   return { booked, contextOffset }
 }
 
+/**
+ * Every booked click is booked ahead of the context clock and heard on its beat, timed with the
+ * delay the output has when it plays.
+ */
+function expectOnTheBeat(
+  { booked, contextOffset }: ReturnType<typeof simulate>,
+  delayAt: (songNow: number) => number,
+): void {
+  for (const { beat, when, contextNow, delay } of booked) {
+    expect(when).toBeGreaterThanOrEqual(contextNow - 1e-9)
+    expect(delay).toBe(delayAt(when - contextOffset))
+    // Heard `delay` after the booked time, which is when the song reaches the beat.
+    expect(when + delay - contextOffset).toBeCloseTo(beat)
+  }
+}
+
 describe('scheduling with an output delay', () => {
   for (const delay of [0, 0.05, 0.1, 0.25, 0.5]) {
     it(`books every beat once, never in the past, heard on the beat (delay ${delay})`, () => {
-      const { booked, contextOffset } = simulate(0, delay, 0.1)
-      expect(booked.map((b) => b.beat)).toEqual(beats)
-      for (const { beat, when, contextNow } of booked) {
-        expect(when).toBeGreaterThanOrEqual(contextNow - 1e-9)
-        // Heard `delay` after the booked time, which is when the song reaches the beat.
-        expect(when + delay - contextOffset).toBeCloseTo(beat)
-      }
+      const run = simulate(0, () => delay, 0.1)
+      expect(run.booked.map((b) => b.beat)).toEqual(beats)
+      expectOnTheBeat(run, () => delay)
     })
   }
 
   it('skips only the beats too close to be heard on time when it starts', () => {
     // Starting at 0.4 with 0.25 s of delay, the beat at 0.5 would be heard 0.15 s late.
-    const { booked } = simulate(0.4, 0.25, 0.1)
+    const { booked } = simulate(0.4, () => 0.25, 0.1)
     expect(booked.map((b) => b.beat)).toEqual([1, 1.5, 2, 2.5])
   })
 
   it('books a beat exactly one delay ahead at once', () => {
-    const { booked } = simulate(0.25, 0.25, 0.1)
-    expect(booked[0]).toEqual({ beat: 0.5, when: 50.25, contextNow: 50.25 })
+    const { booked } = simulate(0.25, () => 0.25, 0.1)
+    expect(booked[0]).toEqual({ beat: 0.5, when: 50.25, contextNow: 50.25, delay: 0.25 })
+  })
+
+  it('books each beat once, on the beat, when the delay drops while playing', () => {
+    // At 1.25 the beat at 1.5 is already booked for 0.2 s of delay, to play at 1.3; it must be
+    // booked again for the new delay, and only once.
+    const delayAt = (now: number): number => (now < 1.25 ? 0.2 : 0.05)
+    const run = simulate(0, delayAt, 0.1)
+    expect(run.booked.map((b) => b.beat)).toEqual(beats)
+    expectOnTheBeat(run, delayAt)
+  })
+
+  it('drops a click booked with the old delay when the delay grows while playing', () => {
+    // At 1.4 the beat at 1.5 is booked for 0.05 s of delay; with 0.2 s it would be heard late,
+    // and it is too close to book again in time, so it goes without a click.
+    const delayAt = (now: number): number => (now < 1.4 ? 0.05 : 0.2)
+    const run = simulate(0, delayAt, 0.1)
+    expect(run.booked.map((b) => b.beat)).toEqual([0.5, 1, 2, 2.5])
+    expectOnTheBeat(run, delayAt)
+  })
+
+  it('keeps the booked clicks while the delay only wobbles', () => {
+    let flip = false
+    const { booked } = simulate(
+      0,
+      () => {
+        flip = !flip
+        return flip ? 0.15 : 0.154
+      },
+      0.1,
+    )
+    expect(booked.map((b) => b.beat)).toEqual(beats)
+    expect(new Set(booked.map((b) => b.delay))).toEqual(new Set([0.15]))
   })
 })

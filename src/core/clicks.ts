@@ -92,6 +92,20 @@ export function outputDelay(latency: OutputLatency): number {
   return latencyOrZero(latency.baseLatency) + latencyOrZero(latency.outputLatency)
 }
 
+/**
+ * The output delay to time clicks with: the one already booked clicks were timed with, while
+ * `now` stays within `tolerance` of it, so small wobbles do not shift the clicks; `now` when
+ * nothing is booked; undefined once it moved further, as booked clicks then sound off the beat.
+ */
+export function bookingDelay(
+  booked: number | undefined,
+  now: number,
+  tolerance: number,
+): number | undefined {
+  if (booked === undefined) return now
+  return Math.abs(now - booked) <= tolerance ? booked : undefined
+}
+
 function latencyOrZero(value: number | undefined): number {
   return value !== undefined && Number.isFinite(value) && value > 0 ? value : 0
 }

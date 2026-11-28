@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, watch, type Ref } from 'vue'
 import {
+  bookingDelay,
   clickBeats,
   dueClicks,
   outputDelay,
@@ -15,6 +16,8 @@ const LOOKAHEAD = 0.1
 const TICK_MS = 25
 /** How far the song may drift from the wall clock between ticks and still count as running. */
 const IN_STEP = 0.005
+/** How far the output delay may move from the one booked clicks were timed with (seconds). */
+const DELAY_TOLERANCE = 0.005
 const CLICK_FREQUENCY = 1000
 const CLICK_LENGTH = 0.03
 const CLICK_GAIN = 0.4
@@ -75,9 +78,12 @@ export function useClicks(
     if (!inStep) dropBooked()
     lastReading = reading
     if (!inStep) return
+    // Clicks already booked went out with the delay of their run; once it moves, they would sound
+    // off the beat, and booking on with the new one could book a beat twice. Start over instead.
+    const delay = output.delay(context)
+    if (delay === undefined) return dropBooked()
     // A click is heard `delay` after its booked time, so the earliest beat it can still meet is
     // the one heard `delay` from now; look ahead from there, however large the delay is.
-    const delay = outputDelay(context)
     const due = dueClicks(clicked.value, scheduledUntil, songNow + delay, LOOKAHEAD)
     scheduledUntil = due.until
     for (const beat of due.beats) {
@@ -112,10 +118,13 @@ function clickOutput() {
   let context: AudioContext | undefined
   // Disconnecting this node silences every click booked through it.
   let bus: GainNode | undefined
+  // Output delay the clicks booked through `bus` were timed with.
+  let bookedDelay: number | undefined
 
   function drop(): void {
     bus?.disconnect()
     bus = undefined
+    bookedDelay = undefined
   }
 
   return {
@@ -129,6 +138,14 @@ function clickOutput() {
     },
     /** The context while its clock runs. */
     running: (): AudioContext | undefined => (context?.state === 'running' ? context : undefined),
+    /**
+     * Output delay to time new clicks with: the one booked clicks were timed with while the
+     * context's delay stays near it, or undefined once it moved and booked clicks are off the beat.
+     */
+    delay(running: AudioContext): number | undefined {
+      bookedDelay = bookingDelay(bookedDelay, outputDelay(running), DELAY_TOLERANCE)
+      return bookedDelay
+    },
     /** Book one click at `when` on the context clock. */
     book(when: number): void {
       if (!context) return
