@@ -14,13 +14,13 @@ const emit = defineEmits<{ seek: [index: number] }>()
 const scroller = ref<HTMLElement>()
 const body = ref<HTMLTableSectionElement>()
 
-// Keep the highlighted row visible inside the scrolling table.
+// Keep the highlighted row visible inside the scrolling table, also when the rows change.
 watch(
-  () => props.activeIndex,
-  async (index) => {
+  () => [props.activeIndex, props.plan],
+  async () => {
     await nextTick()
     const view = scroller.value
-    const row = body.value?.rows[index]
+    const row = body.value?.rows[props.activeIndex]
     if (!view || !row) return
     const viewRect = view.getBoundingClientRect()
     const rowRect = row.getBoundingClientRect()
