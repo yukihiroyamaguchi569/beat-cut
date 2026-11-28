@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { beatsInRange, clickBeats, dueClicks, songToContextTime } from './clicks'
+import { beatsInRange, clickBeats, dueClicks, songInStep, songToContextTime } from './clicks'
 
 const beats = [0.5, 1, 1.5, 2, 2.5]
 
@@ -99,6 +99,32 @@ describe('dueClicks', () => {
 
   it('handles no beats', () => {
     expect(dueClicks([], undefined, 1, 0.1)).toEqual({ beats: [], until: 1.1 })
+  })
+})
+
+describe('songInStep', () => {
+  const prev = { song: 10, wall: 100 }
+
+  it('is true when the song moves with the wall clock', () => {
+    expect(songInStep(prev, { song: 10.025, wall: 100.025 }, 0.005)).toBe(true)
+  })
+
+  it('is false while the song stands still', () => {
+    expect(songInStep(prev, { song: 10, wall: 100.025 }, 0.005)).toBe(false)
+  })
+
+  it('is false while the song moves too slowly or jumps ahead', () => {
+    expect(songInStep(prev, { song: 10.012, wall: 100.025 }, 0.005)).toBe(false)
+    expect(songInStep(prev, { song: 10.04, wall: 100.025 }, 0.005)).toBe(false)
+  })
+
+  it('accepts a difference up to the tolerance', () => {
+    expect(songInStep(prev, { song: 10.02, wall: 100.024 }, 0.005)).toBe(true)
+    expect(songInStep(prev, { song: 10.03, wall: 100.024 }, 0.005)).toBe(false)
+  })
+
+  it('is false when the song went back, even if the wall clock did too', () => {
+    expect(songInStep(prev, { song: 9.99, wall: 99.99 }, 0.005)).toBe(false)
   })
 })
 

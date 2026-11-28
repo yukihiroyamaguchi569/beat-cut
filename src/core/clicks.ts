@@ -61,6 +61,22 @@ export function dueClicks(
   return { beats: beatsInRange(beats, from, to), until: Math.max(from, to) }
 }
 
+/** The song position and a steady wall clock, read at one moment (seconds). */
+export interface ClockReading {
+  song: number
+  wall: number
+}
+
+/**
+ * Whether the song moved forward by as much as the wall clock between two readings, within
+ * `tolerance` seconds. Right after play or a seek the song position stands still, jumps and
+ * stalls for a moment before it runs steadily, and only then does it tell where the song is.
+ */
+export function songInStep(prev: ClockReading, now: ClockReading, tolerance: number): boolean {
+  const songStep = now.song - prev.song
+  return songStep > 0 && Math.abs(songStep - (now.wall - prev.wall)) <= tolerance
+}
+
 /** AudioContext time at which song time `songTime` plays, given both clocks read at one moment. */
 export function songToContextTime(songTime: number, songNow: number, contextNow: number): number {
   return contextNow + (songTime - songNow)

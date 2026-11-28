@@ -1,10 +1,19 @@
 import { computed, onScopeDispose, watch, type Ref } from 'vue'
-import { clickBeats, dueClicks, songToContextTime, type ClickMode } from '../core/clicks'
+import {
+  clickBeats,
+  dueClicks,
+  songInStep,
+  songToContextTime,
+  type ClickMode,
+  type ClockReading,
+} from '../core/clicks'
 
 /** How far ahead clicks are scheduled (seconds). */
 const LOOKAHEAD = 0.1
 /** How often the scheduler looks ahead (ms); well under LOOKAHEAD so no beat falls between. */
 const TICK_MS = 25
+/** How far the song may drift from the wall clock between ticks and still count as running. */
+const IN_STEP = 0.005
 const CLICK_FREQUENCY = 1000
 const CLICK_LENGTH = 0.03
 const CLICK_GAIN = 0.4
@@ -32,13 +41,16 @@ export function useClicks(
   let bus: GainNode | undefined
   let timer: ReturnType<typeof setInterval> | undefined
   let scheduledUntil: number | undefined
-  let lastPosition: number | undefined
+  let lastReading: ClockReading | undefined
+  /** Whether the song has run steadily since this run (play or seek) began. */
+  let steady = false
 
   function stop(): void {
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
     scheduledUntil = undefined
-    lastPosition = undefined
+    lastReading = undefined
+    steady = false
     bus?.disconnect()
     bus = undefined
   }
@@ -65,11 +77,14 @@ export function useClicks(
     // A suspended context's clock stands still, so booking against it would land too early.
     if (!context || !bus || context.state !== 'running') return
     const songNow = clock.position()
-    // Right after play or a seek the song position stands still for a moment while the
-    // context clock runs on; booking then would land early, so wait until the song moves.
-    const moving = lastPosition !== undefined && songNow > lastPosition
-    lastPosition = songNow
-    if (!moving) return
+    if (!steady) {
+      // Right after play or a seek the song position stands still, jumps and stalls; booking
+      // against it then lands off the beat, so wait until it runs with the wall clock.
+      const reading = { song: songNow, wall: performance.now() / 1000 }
+      steady = lastReading !== undefined && songInStep(lastReading, reading, IN_STEP)
+      lastReading = reading
+      if (!steady) return
+    }
     const due = dueClicks(clicked.value, scheduledUntil, songNow, LOOKAHEAD)
     scheduledUntil = due.until
     for (const beat of due.beats) {
