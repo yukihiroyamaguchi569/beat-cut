@@ -42,17 +42,19 @@ export function useClicks(
   let timer: ReturnType<typeof setInterval> | undefined
   let scheduledUntil: number | undefined
   let lastReading: ClockReading | undefined
-  /** Whether the song has run steadily since this run (play or seek) began. */
-  let steady = false
+
+  /** Silence every booked click; the next ones go through a fresh bus. */
+  function dropBooked(): void {
+    bus?.disconnect()
+    bus = undefined
+    scheduledUntil = undefined
+  }
 
   function stop(): void {
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
-    scheduledUntil = undefined
     lastReading = undefined
-    steady = false
-    bus?.disconnect()
-    bus = undefined
+    dropBooked()
   }
 
   /**
@@ -66,25 +68,23 @@ export function useClicks(
   }
 
   function start(): void {
-    const running = unlock()
-    bus = new GainNode(running)
-    bus.connect(running.destination)
+    unlock()
     tick()
     timer = setInterval(tick, TICK_MS)
   }
 
   function tick(): void {
     // A suspended context's clock stands still, so booking against it would land too early.
-    if (!context || !bus || context.state !== 'running') return
+    if (!context || context.state !== 'running') return
     const songNow = clock.position()
-    if (!steady) {
-      // Right after play or a seek the song position stands still, jumps and stalls; booking
-      // against it then lands off the beat, so wait until it runs with the wall clock.
-      const reading = { song: songNow, wall: performance.now() / 1000 }
-      steady = lastReading !== undefined && songInStep(lastReading, reading, IN_STEP)
-      lastReading = reading
-      if (!steady) return
-    }
+    // The song position stands still, jumps and stalls right after play or a seek, and stops
+    // while the song waits for data. Booking against it then lands off the beat, so book only
+    // while it runs with the wall clock, and drop what is booked once it does not.
+    const reading = { song: songNow, wall: performance.now() / 1000 }
+    const inStep = lastReading !== undefined && songInStep(lastReading, reading, IN_STEP)
+    lastReading = reading
+    if (!inStep) return dropBooked()
+    bus ??= connectedBus(context)
     const due = dueClicks(clicked.value, scheduledUntil, songNow, LOOKAHEAD)
     scheduledUntil = due.until
     for (const beat of due.beats) {
@@ -92,10 +92,15 @@ export function useClicks(
     }
   }
 
-  watch([clicked, clock.playing, clock.seeks], () => {
-    stop()
-    if (clock.playing.value && clicked.value.length > 0) start()
-  })
+  // Synchronous, so a pause, seek or mode change drops booked clicks before anything else runs.
+  watch(
+    [clicked, clock.playing, clock.seeks],
+    () => {
+      stop()
+      if (clock.playing.value && clicked.value.length > 0) start()
+    },
+    { flush: 'sync' },
+  )
 
   onScopeDispose(() => {
     stop()
@@ -103,6 +108,13 @@ export function useClicks(
   })
 
   return { unlock: () => void unlock() }
+}
+
+/** A gain node wired to the speakers, for clicks to go through. */
+function connectedBus(context: AudioContext): GainNode {
+  const bus = new GainNode(context)
+  bus.connect(context.destination)
+  return bus
 }
 
 /** Book one click at `when` on the context clock: a short sine that fades out. */
