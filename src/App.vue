@@ -64,9 +64,9 @@ watch(
 )
 
 function togglePlayback(): void {
+  playback.toggle()
   // Inside the click, so the browser lets the click sound start.
   clicks.unlock()
-  playback.toggle()
 }
 
 const exporter = useExport()

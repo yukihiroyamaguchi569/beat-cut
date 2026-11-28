@@ -36,59 +36,48 @@ export function useClicks(
   clock: SongClock,
 ): { unlock: () => void } {
   const clicked = computed(() => clickBeats(beats.value, mode.value))
-  let context: AudioContext | undefined
-  // Booked clicks go through this node; disconnecting it silences them all.
-  let bus: GainNode | undefined
+  const output = clickOutput()
   let timer: ReturnType<typeof setInterval> | undefined
   let scheduledUntil: number | undefined
   let lastReading: ClockReading | undefined
 
-  /** Silence every booked click; the next ones go through a fresh bus. */
+  /** Forget the clock and silence every booked click. */
   function dropBooked(): void {
-    bus?.disconnect()
-    bus = undefined
+    output.drop()
     scheduledUntil = undefined
+    lastReading = undefined
   }
 
   function stop(): void {
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
-    lastReading = undefined
     dropBooked()
   }
 
-  /**
-   * Create or resume the context. Call it from a user action such as pressing play:
-   * browsers keep a context made or resumed outside one silent.
-   */
-  function unlock(): AudioContext {
-    context ??= new AudioContext()
-    void context.resume()
-    return context
-  }
-
   function start(): void {
-    unlock()
+    output.unlock()
     tick()
     timer = setInterval(tick, TICK_MS)
   }
 
   function tick(): void {
-    // A suspended context's clock stands still, so booking against it would land too early.
-    if (!context || context.state !== 'running') return
+    // A suspended context's clock stands still, so booking against it would land too early,
+    // and clicks booked before it stopped would sound off the beat once it runs again.
+    const context = output.running()
+    if (!context) return dropBooked()
     const songNow = clock.position()
     // The song position stands still, jumps and stalls right after play or a seek, and stops
     // while the song waits for data. Booking against it then lands off the beat, so book only
     // while it runs with the wall clock, and drop what is booked once it does not.
     const reading = { song: songNow, wall: performance.now() / 1000 }
     const inStep = lastReading !== undefined && songInStep(lastReading, reading, IN_STEP)
+    if (!inStep) dropBooked()
     lastReading = reading
-    if (!inStep) return dropBooked()
-    bus ??= connectedBus(context)
+    if (!inStep) return
     const due = dueClicks(clicked.value, scheduledUntil, songNow, LOOKAHEAD)
     scheduledUntil = due.until
     for (const beat of due.beats) {
-      playClick(bus, songToContextTime(beat, songNow, context.currentTime))
+      output.book(songToContextTime(beat, songNow, context.currentTime))
     }
   }
 
@@ -104,10 +93,50 @@ export function useClicks(
 
   onScopeDispose(() => {
     stop()
-    void context?.close()
+    output.close()
   })
 
-  return { unlock: () => void unlock() }
+  return {
+    unlock: () => {
+      if (clicked.value.length > 0) output.unlock()
+    },
+  }
+}
+
+/** The AudioContext, made on first use, and the node every booked click goes through. */
+function clickOutput() {
+  let context: AudioContext | undefined
+  // Disconnecting this node silences every click booked through it.
+  let bus: GainNode | undefined
+
+  function drop(): void {
+    bus?.disconnect()
+    bus = undefined
+  }
+
+  return {
+    /**
+     * Create or resume the context. Call it from a user action such as pressing play:
+     * browsers keep a context made or resumed outside one silent.
+     */
+    unlock(): void {
+      context ??= new AudioContext()
+      void context.resume()
+    },
+    /** The context while its clock runs. */
+    running: (): AudioContext | undefined => (context?.state === 'running' ? context : undefined),
+    /** Book one click at `when` on the context clock. */
+    book(when: number): void {
+      if (!context) return
+      bus ??= connectedBus(context)
+      playClick(bus, when)
+    },
+    drop,
+    close(): void {
+      drop()
+      void context?.close()
+    },
+  }
 }
 
 /** A gain node wired to the speakers, for clicks to go through. */
