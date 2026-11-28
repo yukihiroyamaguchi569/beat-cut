@@ -43,6 +43,17 @@ export function frameAt(time: number, fps: number): number {
   return frame / fps > time ? frame - 1 : frame
 }
 
+/** Frame number shown at `time`, held at the last frame of the table once the song ends. */
+export function playheadFrame(
+  cuts: readonly Pick<Cut, 'startFrame' | 'frameCount'>[],
+  time: number,
+  fps: number,
+): number {
+  const frame = frameAt(time, fps)
+  const last = cuts[cuts.length - 1]
+  return last ? Math.min(frame, last.startFrame + last.frameCount - 1) : frame
+}
+
 /** Seconds with 2 decimals, e.g. 18.00. */
 export function formatClock(seconds: number): string {
   return seconds.toFixed(2)

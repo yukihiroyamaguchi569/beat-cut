@@ -9,7 +9,7 @@ import { applyBeatDensity, medianInterval, type BeatDensity } from './core/beatD
 import type { BeatsResult } from './core/beatsResponse'
 import { FPS, planCuts } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
-import { cutIndexAt, cutSeekTime, frameAt } from './core/playhead'
+import { cutIndexAt, cutSeekTime, playheadFrame } from './core/playhead'
 import { DEFAULT_SECTION_ROW, type SectionRow } from './core/sectionRows'
 import { usePlayback } from './composables/usePlayback'
 
@@ -134,7 +134,7 @@ onBeforeUnmount(revokeImages)
         :image-url="activeImageUrl"
         :current-time="playback.currentTime.value"
         :duration="playback.duration.value"
-        :frame="frameAt(playback.currentTime.value, FPS)"
+        :frame="playheadFrame(cuts, playback.currentTime.value, FPS)"
         :playing="playback.playing.value"
         :error="playback.error.value"
         @toggle="playback.toggle"

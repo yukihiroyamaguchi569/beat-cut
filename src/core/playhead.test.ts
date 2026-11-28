@@ -4,6 +4,7 @@ import {
   cutSeekTime,
   formatClock,
   playErrorMessage,
+  playheadFrame,
   frameAt,
   revealScrollTop,
   type ScrollView,
@@ -104,6 +105,28 @@ describe('frameAt at frame boundaries', () => {
     for (const fps of [24, 25, 30, 60]) {
       for (let f = 0; f < 20000; f++) expect(frameAt(f / fps, fps)).toBe(f)
     }
+  })
+})
+
+describe('playheadFrame', () => {
+  // A 10 s song at 30 fps: frames 0 to 299, the last cut covers 270 to 299.
+  const table = [
+    { startFrame: 30, frameCount: 240 },
+    { startFrame: 270, frameCount: 30 },
+  ]
+
+  it('follows the time while the song plays', () => {
+    expect(playheadFrame(table, 0, 30)).toBe(0)
+    expect(playheadFrame(table, 9.99, 30)).toBe(299)
+  })
+
+  it('stays on the last frame when the song ends on a whole second', () => {
+    expect(playheadFrame(table, 10, 30)).toBe(299)
+    expect(playheadFrame(table, 12, 30)).toBe(299)
+  })
+
+  it('does not clamp without a table', () => {
+    expect(playheadFrame([], 10, 30)).toBe(300)
   })
 })
 
