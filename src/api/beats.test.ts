@@ -128,7 +128,9 @@ describe('fetchBeats: failures', () => {
   })
 
   it('rejects a success response with the wrong shape', async () => {
-    const fetchFn = vi.fn<typeof fetch>(async () => jsonResponse({ beats: 'none' }))
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ beats: 'none', tempo: 1, duration: 1 }),
+    )
     await expect(fetchBeats(audio, { fetch: fetchFn })).rejects.toThrow(
       'サーバーの応答の形が正しくありません（beats）',
     )

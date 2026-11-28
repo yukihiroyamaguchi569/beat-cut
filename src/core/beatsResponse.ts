@@ -25,11 +25,14 @@ function isStrictlyAscending(values: readonly number[]): boolean {
 export function parseBeatsResponse(body: unknown): BeatsResult {
   if (!isRecord(body)) throw new Error(INVALID_RESPONSE)
   const { beats, tempo, duration } = body
+  if (!isNonNegativeNumber(tempo)) throw new Error(`${INVALID_RESPONSE}（tempo）`)
+  if (!isNonNegativeNumber(duration)) throw new Error(`${INVALID_RESPONSE}（duration）`)
   if (!Array.isArray(beats) || !beats.every(isNonNegativeNumber) || !isStrictlyAscending(beats)) {
     throw new Error(`${INVALID_RESPONSE}（beats）`)
   }
-  if (!isNonNegativeNumber(tempo)) throw new Error(`${INVALID_RESPONSE}（tempo）`)
-  if (!isNonNegativeNumber(duration)) throw new Error(`${INVALID_RESPONSE}（duration）`)
+  if (beats.some((beat) => beat > duration)) {
+    throw new Error(`${INVALID_RESPONSE}（beats が曲の長さを超えています）`)
+  }
   return { beats: [...beats], tempo, duration }
 }
 

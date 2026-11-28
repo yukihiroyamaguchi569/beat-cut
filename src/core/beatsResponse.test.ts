@@ -45,6 +45,16 @@ describe('parseBeatsResponse', () => {
     expect(() => parseBeatsResponse(body)).toThrow(`（${field}）`)
   })
 
+  it('accepts a beat exactly at the end of the song', () => {
+    expect(parseBeatsResponse({ beats: [1, 2], tempo: 60, duration: 2 }).beats).toEqual([1, 2])
+  })
+
+  it('rejects a beat after the end of the song', () => {
+    expect(() => parseBeatsResponse({ beats: [1, 2.001], tempo: 60, duration: 2 })).toThrow(
+      'beats が曲の長さを超えています',
+    )
+  })
+
   it('copies the beats array', () => {
     const beats = [1, 2]
     const result = parseBeatsResponse({ beats, tempo: 1, duration: 3 })
