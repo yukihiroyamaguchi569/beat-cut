@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .note {
+      fill: #3d6b75;
+    }
+    @media (prefers-color-scheme: dark) {
+      .note {
+        fill: #7fa9b2;
+      }
+    }
+  </style>
+  <g class="note">
+    <ellipse cx="9.5" cy="24" rx="5.5" ry="4" transform="rotate(-20 9.5 24)" />
+    <ellipse cx="23.5" cy="20" rx="5.5" ry="4" transform="rotate(-20 23.5 20)" />
+    <rect x="12.4" y="7" width="2.6" height="17" />
+    <rect x="26.4" y="3" width="2.6" height="17" />
+    <polygon points="12.4,4 29,0 29,6 12.4,10" />
+  </g>
+</svg>
