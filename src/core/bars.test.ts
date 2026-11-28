@@ -9,6 +9,12 @@ describe('barBeatOf', () => {
     expect(barBeatOf(25, 0)).toEqual({ bar: 7, beat: 2 })
   })
 
+  it('defaults origin to beat 0', () => {
+    expect(barBeatOf(25)).toEqual({ bar: 7, beat: 2 })
+    expect(formatBarBeat(25)).toBe('7 小節 2 拍目')
+    expect(layoutRows(32)).toEqual(layoutRows(32, 0))
+  })
+
   it('counts from origin', () => {
     expect(barBeatOf(3, 3)).toEqual({ bar: 1, beat: 1 })
     expect(barBeatOf(8, 3)).toEqual({ bar: 2, beat: 2 })
@@ -96,6 +102,16 @@ describe('layoutRows', () => {
 
   it('is empty without beats', () => {
     expect(layoutRows(0, 0)).toEqual([])
+  })
+
+  it('accepts the last beat as origin', () => {
+    const rows = layoutRows(10, 9)
+    expect(rows).toHaveLength(2)
+    expect(rows[1]?.cells[0]).toBe(9)
+  })
+
+  it('rejects an origin past the last beat', () => {
+    expect(() => layoutRows(10, 10)).toThrow('origin must be a beat index below 10: 10')
   })
 
   it.each([

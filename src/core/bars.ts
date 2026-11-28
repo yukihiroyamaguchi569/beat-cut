@@ -27,7 +27,7 @@ function modulo(value: number, divisor: number): number {
   return ((value % divisor) + divisor) % divisor
 }
 
-export function barBeatOf(beat: number, origin: number): BarBeat {
+export function barBeatOf(beat: number, origin = 0): BarBeat {
   const offset = beat - origin
   return {
     bar: Math.floor(offset / BEATS_PER_BAR) + 1,
@@ -36,7 +36,7 @@ export function barBeatOf(beat: number, origin: number): BarBeat {
 }
 
 /** "7 小節 2 拍目", or "頭の 3 拍前" for a beat before `origin`. */
-export function formatBarBeat(beat: number, origin: number): string {
+export function formatBarBeat(beat: number, origin = 0): string {
   if (beat < origin) return `頭の ${origin - beat} 拍前`
   const position = barBeatOf(beat, origin)
   return `${position.bar} 小節 ${position.beat} 拍目`
@@ -46,10 +46,13 @@ export function formatBarBeat(beat: number, origin: number): string {
  * Lay `beatCount` beats out in rows of ROW_COLUMNS, with `origin` in column 0 of its row.
  * Beats before `origin` fill the rows above it, right-aligned.
  */
-export function layoutRows(beatCount: number, origin: number): TimelineRow[] {
+export function layoutRows(beatCount: number, origin = 0): TimelineRow[] {
   assertIndex(beatCount, 'beatCount')
   assertIndex(origin, 'origin')
   if (beatCount === 0) return []
+  if (origin >= beatCount) {
+    throw new Error(`origin must be a beat index below ${beatCount}: ${origin}`)
+  }
   const leadRows = Math.ceil(origin / ROW_COLUMNS)
   const rowOf = (beat: number) => Math.floor((beat - origin) / ROW_COLUMNS) + leadRows
   // The first cell of each row, which may be before beat 0 or past the last beat.
