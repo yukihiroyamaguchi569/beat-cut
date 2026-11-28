@@ -48,6 +48,7 @@ function seekTo(event: Event): void {
       <span class="clock">{{ formatClock(currentTime) }} / {{ formatClock(duration) }} 秒</span>
       <span class="clock">フレーム {{ frame }}</span>
     </div>
+    <slot />
     <fieldset class="choice">
       <legend>クリック</legend>
       <label v-for="option in clickOptions" :key="option.value">
