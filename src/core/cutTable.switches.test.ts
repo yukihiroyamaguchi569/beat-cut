@@ -63,7 +63,7 @@ describe('buildCutTableFromSwitches: patterns at 30 fps', () => {
     ])
   })
 
-  it('skips a switch whose display rounds to 0 frames, like the section table', () => {
+  it('skips a switch whose display rounds to 0 frames', () => {
     const cuts = buildCutTableFromSwitches({
       beats: [0, 1, 1.01],
       switches: [0, 1, 2],
@@ -73,6 +73,17 @@ describe('buildCutTableFromSwitches: patterns at 30 fps', () => {
     })
     expect(cuts.map((c) => c.imageIndex)).toEqual([0, 2])
     expect(frameSum(cuts)).toBe(30)
+  })
+
+  it('skips a last switch that rounds onto the end frame', () => {
+    const cuts = buildCutTableFromSwitches({
+      beats: [0, 1.99],
+      switches: [0, 1],
+      imageCount: 5,
+      duration: 2,
+      fps: 10,
+    })
+    expect(cuts).toEqual([{ imageIndex: 0, startTime: 0, startFrame: 0, frameCount: 20 }])
   })
 })
 
@@ -135,9 +146,15 @@ describe('buildCutTableFromSwitches: invalid inputs', () => {
 
   it.each([
     [{ fps: 0 }, /fps must be a positive number/],
+    [{ fps: -30 }, /fps must be a positive number/],
+    [{ fps: Number.NaN }, /fps must be a positive number/],
     [{ imageCount: -1 }, /imageCount must be a non-negative integer/],
     [{ imageCount: 1.5 }, /imageCount must be a non-negative integer/],
     [{ duration: Number.NaN }, /duration must be a non-negative finite number/],
+    [{ duration: -1 }, /duration must be a non-negative finite number/],
+    [{ duration: Infinity }, /duration must be a non-negative finite number/],
+    [{ beats: [-1, 0, 1] }, /beats\[0\] must be a non-negative finite number/],
+    [{ beats: [0, 1, 1] }, /beats must be strictly ascending/],
     [{ beats: [0, 2, 1] }, /beats must be strictly ascending/],
     [{ duration: 1e300 }, /song length in frames is too large/],
   ])('rejects %o', (overrides, message) => {

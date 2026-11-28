@@ -193,20 +193,6 @@ th {
   font-size: 0.85rem;
 }
 
-.sections {
-  margin-bottom: 12px;
-}
-
-.sections input {
-  width: 100%;
-  font: inherit;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--text);
-}
-
 .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -295,4 +281,98 @@ th {
 
 .cuts tbody tr.active {
   background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.timeline {
+  --beat-gap: 4px;
+  --bar-gap: 12px;
+  --band: color-mix(in srgb, var(--accent) 28%, var(--panel));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.timeline-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--bar-gap);
+}
+
+.bar-number {
+  display: block;
+  height: 1.2em;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.2;
+}
+
+.bar-cells {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--beat-gap);
+}
+
+.beat {
+  position: relative;
+  height: 34px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 0.85rem;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+.beat.blank {
+  visibility: hidden;
+}
+
+.beat.switch {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.beat.hold {
+  background: var(--band);
+  border-color: var(--band);
+}
+
+.beat.unused {
+  border: 2px dashed var(--accent);
+}
+
+.beat.unused.held {
+  background: var(--band);
+}
+
+/* Fill the gap to the cell on the left, so one image's beats read as one band. */
+.beat.joined::before {
+  content: '';
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  right: 100%;
+  width: calc(var(--beat-gap) + 2px);
+  background: var(--band);
+}
+
+.bar-cells .beat.joined:first-child::before {
+  width: calc(var(--bar-gap) + 2px);
+}
+
+.beat.playing {
+  outline: 3px solid var(--text);
+  outline-offset: -1px;
+  z-index: 1;
 }

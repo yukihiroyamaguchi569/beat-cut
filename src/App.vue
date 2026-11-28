@@ -4,19 +4,20 @@ import { fetchBeats } from './api/beats'
 import CutTable from './components/CutTable.vue'
 import MaterialsPanel from './components/MaterialsPanel.vue'
 import PreviewPlayer from './components/PreviewPlayer.vue'
-import SectionsPanel from './components/SectionsPanel.vue'
+import TimelineGrid from './components/TimelineGrid.vue'
 import WaveformView from './components/WaveformView.vue'
 import { applyBeatDensity, medianInterval, type BeatDensity } from './core/beatDensity'
 import type { BeatsResult } from './core/beatsResponse'
 import type { ClickMode } from './core/clicks'
-import { FPS, planCuts } from './core/cutPlan'
+import { FPS, planCutsFromSwitches } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
 import { cutIndexAt, cutSeekTime, playheadFrame } from './core/playhead'
-import { DEFAULT_SECTION_ROW, type SectionRow } from './core/sectionRows'
+import { beatsBeforeEnd } from './core/timelineCells'
 import { cutStartTimes } from './core/waveform'
 import { useClicks } from './composables/useClicks'
 import { useExport } from './composables/useExport'
 import { usePlayback } from './composables/usePlayback'
+import { useSwitches } from './composables/useSwitches'
 import { useWaveform } from './composables/useWaveform'
 
 const audio = shallowRef<File>()
@@ -32,17 +33,21 @@ const error = ref<string>()
 const density = ref<BeatDensity>('normal')
 const clickMode = ref<ClickMode>('off')
 
-let nextRowId = 0
-const rows = ref<(SectionRow & { id: number })[]>([{ ...DEFAULT_SECTION_ROW, id: nextRowId++ }])
-
 const beats = computed(() => applyBeatDensity(analysis.value?.beats ?? [], density.value))
 const interval = computed(() => medianInterval(beats.value))
+const switchableBeats = computed(() => beatsBeforeEnd(beats.value, analysis.value?.duration ?? 0))
+const { switches, edit: editSwitches } = useSwitches(
+  analysis,
+  computed(() => switchableBeats.value.length),
+  computed(() => images.value.length),
+  density,
+)
 const plan = computed(() =>
   analysis.value
-    ? planCuts({
+    ? planCutsFromSwitches({
         beats: analysis.value.beats,
         density: density.value,
-        rows: rows.value,
+        switches: switches.value,
         imageCount: images.value.length,
         duration: analysis.value.duration,
       })
@@ -60,11 +65,11 @@ const activeImageUrl = computed(() => {
   return cut && images.value[cut.imageIndex]?.url
 })
 
-// The controls disappear with the cut table, so do not leave the song playing unseen.
+// The controls disappear with the beats, so do not leave the song playing unseen.
 watch(
-  () => cuts.value.length === 0,
-  (empty) => {
-    if (empty) playback.pause()
+  () => analysis.value === undefined,
+  (gone) => {
+    if (gone) playback.pause()
   },
 )
 
@@ -124,14 +129,6 @@ async function analyze(): Promise<void> {
   }
 }
 
-function addRow(): void {
-  rows.value.push({ ...DEFAULT_SECTION_ROW, id: nextRowId++ })
-}
-
-function removeRow(id: number): void {
-  rows.value = rows.value.filter((row) => row.id !== id)
-}
-
 onBeforeUnmount(revokeImages)
 </script>
 
@@ -154,11 +151,10 @@ onBeforeUnmount(revokeImages)
         @images="selectImages"
         @analyze="analyze"
       />
-      <SectionsPanel v-model:rows="rows" @add="addRow" @remove="removeRow" />
     </div>
     <div class="column">
       <PreviewPlayer
-        v-if="cuts.length > 0"
+        v-if="analysis"
         v-model:click="clickMode"
         :image-url="activeImageUrl"
         :current-time="playback.currentTime.value"
@@ -182,6 +178,14 @@ onBeforeUnmount(revokeImages)
           @seek="playback.seek"
         />
       </PreviewPlayer>
+      <TimelineGrid
+        v-if="analysis"
+        :beats="switchableBeats"
+        :switches="switches"
+        :image-count="images.length"
+        :current-time="playback.currentTime.value"
+        @change="editSwitches"
+      />
       <CutTable :plan="plan" :images="images" :active-index="activeIndex" @seek="seekToCut" />
     </div>
   </main>

@@ -1,64 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  FPS,
-  formatSeconds,
-  planCuts,
-  planCutsFromSwitches,
-  type CutPlanInput,
-  type SwitchPlanInput,
-} from './cutPlan'
-
-function input(overrides: Partial<CutPlanInput> = {}): CutPlanInput {
-  return {
-    beats: [0, 1, 2, 3, 4, 5],
-    density: 'normal',
-    rows: [{ start: 0, beatsPerImage: 1, count: '' }],
-    imageCount: 10,
-    duration: 6,
-    ...overrides,
-  }
-}
-
-describe('planCuts', () => {
-  it('builds cuts at 30 fps from the form rows', () => {
-    const plan = planCuts(input({ duration: 2 }))
-    expect(FPS).toBe(30)
-    expect(plan).toEqual({
-      ok: true,
-      cuts: [
-        { imageIndex: 0, startTime: 0, startFrame: 0, frameCount: 30 },
-        { imageIndex: 1, startTime: 1, startFrame: 30, frameCount: 30 },
-      ],
-    })
-  })
-
-  it('applies the beat density before building the table', () => {
-    const times = (density: CutPlanInput['density']) => {
-      const plan = planCuts(input({ density, duration: 3 }))
-      return plan.ok ? plan.cuts.map((c) => c.startTime) : plan.reason
-    }
-    expect(times('half')).toEqual([0, 2])
-    expect(times('normal')).toEqual([0, 1, 2])
-    expect(times('double')).toEqual([0, 0.5, 1, 1.5, 2, 2.5])
-  })
-
-  it('returns an empty table when there are no images', () => {
-    expect(planCuts(input({ imageCount: 0 }))).toEqual({ ok: true, cuts: [] })
-  })
-
-  it('returns the reason instead of throwing for a half-typed row', () => {
-    expect(planCuts(input({ rows: [{ start: '', beatsPerImage: 1, count: '' }] }))).toEqual({
-      ok: false,
-      reason: '区間 1の開始時刻を入れてください',
-    })
-  })
-
-  it('returns the reason instead of throwing for input buildCutTable rejects', () => {
-    const plan = planCuts(input({ rows: [{ start: 7, beatsPerImage: 1, count: '' }] }))
-    expect(plan.ok).toBe(false)
-    expect(plan.ok ? '' : plan.reason).toContain('sections[0].start')
-  })
-})
+import { FPS, formatSeconds, planCutsFromSwitches, type SwitchPlanInput } from './cutPlan'
 
 describe('planCutsFromSwitches', () => {
   function switchInput(overrides: Partial<SwitchPlanInput> = {}): SwitchPlanInput {
@@ -73,6 +14,7 @@ describe('planCutsFromSwitches', () => {
   }
 
   it('builds cuts at 30 fps from the switch beats', () => {
+    expect(FPS).toBe(30)
     expect(planCutsFromSwitches(switchInput())).toEqual({
       ok: true,
       cuts: [
