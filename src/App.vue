@@ -7,10 +7,12 @@ import PreviewPlayer from './components/PreviewPlayer.vue'
 import SectionsPanel from './components/SectionsPanel.vue'
 import { applyBeatDensity, medianInterval, type BeatDensity } from './core/beatDensity'
 import type { BeatsResult } from './core/beatsResponse'
+import type { ClickMode } from './core/clicks'
 import { FPS, planCuts } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
 import { cutIndexAt, cutSeekTime, playheadFrame } from './core/playhead'
 import { DEFAULT_SECTION_ROW, type SectionRow } from './core/sectionRows'
+import { useClicks } from './composables/useClicks'
 import { useExport } from './composables/useExport'
 import { usePlayback } from './composables/usePlayback'
 
@@ -25,6 +27,7 @@ const loading = computed(
 )
 const error = ref<string>()
 const density = ref<BeatDensity>('normal')
+const clickMode = ref<ClickMode>('off')
 
 let nextRowId = 0
 const rows = ref<(SectionRow & { id: number })[]>([{ ...DEFAULT_SECTION_ROW, id: nextRowId++ }])
@@ -44,6 +47,7 @@ const plan = computed(() =>
 )
 
 const playback = usePlayback(audio)
+const clicks = useClicks(clickMode, beats, playback)
 const cuts = computed(() => (plan.value?.ok ? plan.value.cuts : []))
 const activeIndex = computed(() => cutIndexAt(cuts.value, playback.currentTime.value, FPS))
 const activeImageUrl = computed(() => {
@@ -58,6 +62,12 @@ watch(
     if (empty) playback.pause()
   },
 )
+
+function togglePlayback(): void {
+  playback.toggle()
+  // Inside the click, so the browser lets the click sound start.
+  clicks.unlock()
+}
 
 const exporter = useExport()
 
@@ -144,6 +154,7 @@ onBeforeUnmount(revokeImages)
     <div class="column">
       <PreviewPlayer
         v-if="cuts.length > 0"
+        v-model:click="clickMode"
         :image-url="activeImageUrl"
         :current-time="playback.currentTime.value"
         :duration="playback.duration.value"
@@ -152,7 +163,7 @@ onBeforeUnmount(revokeImages)
         :error="playback.error.value"
         :exporting="exporter.exporting.value"
         :export-error="exporter.error.value"
-        @toggle="playback.toggle"
+        @toggle="togglePlayback"
         @seek="playback.seek"
         @export="exportCuts"
       />
