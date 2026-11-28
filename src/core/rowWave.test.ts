@@ -74,9 +74,15 @@ describe('rowTimeToX / rowXToTime', () => {
     expect(rowTimeToX(spans, 4.5)).toBe(44)
   })
 
+  it('puts the very end of the song on the right edge of the last beat', () => {
+    expect(rowTimeToX(spans, 9.5)).toBe(98)
+    const partial = rowSpans(input({ cells: [4, 5, null, null, null, null, null, null] }))
+    expect(rowTimeToX(partial, 7)).toBe(24)
+  })
+
   it('is undefined outside the row', () => {
     expect(rowTimeToX(spans, 0.5)).toBeUndefined()
-    expect(rowTimeToX(spans, 9.5)).toBeUndefined()
+    expect(rowTimeToX(spans, 9.6)).toBeUndefined()
     expect(rowTimeToX([], 3)).toBeUndefined()
   })
 

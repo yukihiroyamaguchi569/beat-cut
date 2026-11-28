@@ -45,8 +45,13 @@ export function rowSpans(input: RowSpanInput): BeatSpan[] {
   })
 }
 
-/** Where `time` falls in the row, or undefined if no beat in the row covers it. */
+/**
+ * Where `time` falls in the row, or undefined if no beat in the row covers it. The end of the
+ * row's last beat counts as its right edge, so the line stays at the very end of the song.
+ */
 export function rowTimeToX(spans: readonly BeatSpan[], time: number): number | undefined {
+  const last = spans[spans.length - 1]
+  if (last && time === last.end) return last.right
   const span = spans.find((s) => time >= s.start && time < s.end)
   if (!span) return undefined
   return span.left + ((time - span.start) / (span.end - span.start)) * (span.right - span.left)
