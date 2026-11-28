@@ -32,33 +32,6 @@ export function cutSeekTime(cut: Pick<Cut, 'startFrame'>, fps: number): number {
   return cut.startFrame / fps + 2e-6
 }
 
-/**
- * Frame number shown at `time` (seconds): the last frame f with f / fps <= time.
- * `time * fps` alone can land just below an integer, so it is corrected against
- * the same comparison cutIndexAt uses.
- */
-export function frameAt(time: number, fps: number): number {
-  const frame = Math.floor(time * fps)
-  if ((frame + 1) / fps <= time) return frame + 1
-  return frame / fps > time ? frame - 1 : frame
-}
-
-/** Frame number shown at `time`, held at the last frame of the table once the song ends. */
-export function playheadFrame(
-  cuts: readonly Pick<Cut, 'startFrame' | 'frameCount'>[],
-  time: number,
-  fps: number,
-): number {
-  const frame = frameAt(time, fps)
-  const last = cuts[cuts.length - 1]
-  return last ? Math.min(frame, last.startFrame + last.frameCount - 1) : frame
-}
-
-/** Seconds with 2 decimals, e.g. 18.00. */
-export function formatClock(seconds: number): string {
-  return seconds.toFixed(2)
-}
-
 export interface ScrollView {
   scrollTop: number
   height: number

@@ -2,10 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   cutIndexAt,
   cutSeekTime,
-  formatClock,
   playErrorMessage,
-  playheadFrame,
-  frameAt,
   revealScrollTop,
   type ScrollView,
 } from './playhead'
@@ -75,7 +72,6 @@ describe('cutSeekTime', () => {
       for (const [i, cut] of many.entries()) {
         const landed = truncateToMicroseconds(cutSeekTime(cut, fps))
         expect(cutIndexAt(many, landed, fps)).toBe(i)
-        expect(frameAt(landed, fps)).toBe(cut.startFrame)
       }
     }
   })
@@ -86,55 +82,6 @@ describe('cutSeekTime', () => {
       expect(late).toBeGreaterThan(1e-6)
       expect(late).toBeLessThan(3e-6)
     }
-  })
-})
-
-describe('frameAt', () => {
-  it('floors to the frame being shown', () => {
-    expect(frameAt(0, 30)).toBe(0)
-    expect(frameAt(1, 30)).toBe(30)
-    expect(frameAt(1.0333, 30)).toBe(30)
-    expect(frameAt(18, 30)).toBe(540)
-    expect(frameAt(1, 24)).toBe(24)
-  })
-})
-
-describe('frameAt at frame boundaries', () => {
-  it('matches the frame whose start time it is given, for common frame rates', () => {
-    // e.g. 29 / 25 * 25 is 28.999999999999996, which a plain floor turns into frame 28.
-    for (const fps of [24, 25, 30, 60]) {
-      for (let f = 0; f < 20000; f++) expect(frameAt(f / fps, fps)).toBe(f)
-    }
-  })
-})
-
-describe('playheadFrame', () => {
-  // A 10 s song at 30 fps: frames 0 to 299, the last cut covers 270 to 299.
-  const table = [
-    { startFrame: 30, frameCount: 240 },
-    { startFrame: 270, frameCount: 30 },
-  ]
-
-  it('follows the time while the song plays', () => {
-    expect(playheadFrame(table, 0, 30)).toBe(0)
-    expect(playheadFrame(table, 9.99, 30)).toBe(299)
-  })
-
-  it('stays on the last frame when the song ends on a whole second', () => {
-    expect(playheadFrame(table, 10, 30)).toBe(299)
-    expect(playheadFrame(table, 12, 30)).toBe(299)
-  })
-
-  it('does not clamp without a table', () => {
-    expect(playheadFrame([], 10, 30)).toBe(300)
-  })
-})
-
-describe('formatClock', () => {
-  it('shows 2 decimals', () => {
-    expect(formatClock(0)).toBe('0.00')
-    expect(formatClock(18)).toBe('18.00')
-    expect(formatClock(47.159)).toBe('47.16')
   })
 })
 
