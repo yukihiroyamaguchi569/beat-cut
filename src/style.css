@@ -358,14 +358,38 @@ th {
 .timeline {
   --beat-gap: 4px;
   --bar-gap: 12px;
+  --bar-number-height: 14px;
+  --wave-bg: var(--bg);
+  --wave-bg-playing: color-mix(in srgb, var(--select) 14%, var(--bg));
   user-select: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   margin: 8px 0;
+  /* Room for the playing row's marker on the left and the playing cell's outline. */
+  padding: 2px 4px 4px 10px;
+  max-height: 60vh;
+  overflow-y: auto;
 }
 
 .timeline-row {
+  position: relative;
+}
+
+/* The marker on the left of the row the play position is in. */
+.timeline-row.playing::before {
+  content: '';
+  position: absolute;
+  top: var(--bar-number-height);
+  bottom: 0;
+  left: -9px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.row-bars,
+.row-cells {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: var(--bar-gap);
@@ -373,10 +397,30 @@ th {
 
 .bar-number {
   display: block;
-  height: 1.2em;
+  height: var(--bar-number-height);
   color: var(--muted);
   font-size: 0.75rem;
-  line-height: 1.2;
+  line-height: var(--bar-number-height);
+}
+
+.row-wave {
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin-bottom: 4px;
+  cursor: pointer;
+}
+
+/* The play position, across the waveform and the cells; moved without redrawing the canvas. */
+.playhead {
+  position: absolute;
+  top: var(--bar-number-height);
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--error);
+  pointer-events: none;
+  z-index: 2;
 }
 
 .bar-cells {

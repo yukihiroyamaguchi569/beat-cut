@@ -191,8 +191,12 @@ onBeforeUnmount(revokeImages)
         :image-count="images.length"
         :current-time="playback.currentTime.value"
         :origin="origin"
+        :duration="analysis.duration"
+        :channels="waveform.channels.value"
+        :wave-status="waveform.status.value"
         @change="editSwitches"
         @origin="setOrigin"
+        @seek="playback.seek"
       />
       <CutTable :plan="plan" :images="images" :active-index="activeIndex" @seek="seekToCut" />
     </div>
