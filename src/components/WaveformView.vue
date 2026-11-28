@@ -24,6 +24,16 @@ const peaks = computed(() =>
 )
 
 let observer: ResizeObserver | undefined
+// Matches only at the current ratio, so it reports when the window moves to another screen.
+let ratioQuery: MediaQueryList | undefined
+
+function updateRatio(): void {
+  size.value = { ...size.value, ratio: window.devicePixelRatio || 1 }
+  ratioQuery?.removeEventListener('change', updateRatio)
+  ratioQuery = window.matchMedia(`(resolution: ${size.value.ratio}dppx)`)
+  ratioQuery.addEventListener('change', updateRatio)
+}
+
 onMounted(() => {
   observer = new ResizeObserver(([entry]) => {
     if (!entry) return
@@ -31,8 +41,12 @@ onMounted(() => {
     size.value = { width, height, ratio: window.devicePixelRatio || 1 }
   })
   if (canvas.value) observer.observe(canvas.value)
+  updateRatio()
 })
-onBeforeUnmount(() => observer?.disconnect())
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  ratioQuery?.removeEventListener('change', updateRatio)
+})
 
 watchPostEffect(() => {
   if (!canvas.value) return
@@ -47,7 +61,10 @@ watchPostEffect(() => {
 })
 
 function seekTo(event: MouseEvent): void {
-  if (canvas.value) emit('seek', xToTime(event.offsetX, props.duration, canvas.value.clientWidth))
+  if (!canvas.value) return
+  // Both measured unrounded, so a fractional width does not shift the time.
+  const box = canvas.value.getBoundingClientRect()
+  emit('seek', xToTime(event.clientX - box.left, props.duration, box.width))
 }
 </script>
 
