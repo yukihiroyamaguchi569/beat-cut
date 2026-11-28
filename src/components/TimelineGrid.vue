@@ -1,13 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { BEATS_PER_BAR, beatIndexAt, formatBarBeat, layoutRows } from '../core/bars'
-import {
-  extendSelection,
-  formatRange,
-  isSelected,
-  selectionRange,
-  type Selection,
-} from '../core/selection'
+import { cancel, dragTo, endDrag, IDLE, press, startDrag, type PickState } from '../core/beatPicker'
+import { formatRange, isSelected, selectionRange } from '../core/selection'
 import { clearRange, fillRange, toggleSwitch } from '../core/switches'
 import {
   beatCells,
@@ -37,44 +32,33 @@ const used = computed(() => usedImageCount(props.switches.length, props.imageCou
 const unused = computed(() => unusedSwitchCount(props.switches.length, props.imageCount))
 const playingBeat = computed(() => beatIndexAt(props.beats, props.currentTime))
 
-const selection = ref<Selection>()
+const pick = shallowRef<PickState>(IDLE)
+const selection = computed(() => pick.value.selection)
 const range = computed(() => selection.value && selectionRange(selection.value))
-/** Where a drag started, while the mouse button is held. */
-let dragAnchor: number | undefined
-/** A drag moved off its first cell, so the click that ends it must not toggle. */
-let dragged = false
 
 // The beat indices mean other beats after a density change or a new analysis.
 watch(
   () => props.beats,
-  () => (selection.value = undefined),
+  () => (pick.value = cancel(pick.value)),
 )
 
-function startDrag(event: PointerEvent, beat: number): void {
-  if (event.button !== 0 || event.shiftKey) return
-  dragAnchor = beat
-  dragged = false
+function onPointerDown(event: PointerEvent, beat: number): void {
+  if (event.button === 0 && !event.shiftKey) pick.value = startDrag(pick.value, beat)
 }
 
-function dragOver(event: PointerEvent, beat: number): void {
-  if (dragAnchor === undefined || (event.buttons & 1) === 0) return
-  if (beat !== dragAnchor) dragged = true
-  if (dragged) selection.value = { anchor: dragAnchor, focus: beat }
+function onPointerEnter(event: PointerEvent, beat: number): void {
+  if ((event.buttons & 1) !== 0) pick.value = dragTo(pick.value, beat)
 }
 
-function endDrag(): void {
-  dragAnchor = undefined
+function onPointerUp(): void {
+  pick.value = endDrag(pick.value)
 }
 
-function press(event: MouseEvent, beat: number): void {
-  if (event.shiftKey) {
-    selection.value = extendSelection(selection.value, beat)
-  } else if (!dragged || event.detail === 0) {
-    // detail 0 is a click from the keyboard, which never ends a drag.
-    selection.value = undefined
-    emit('change', toggleSwitch(props.switches, beat))
-  }
-  dragged = false
+function onClick(event: MouseEvent, beat: number): void {
+  // detail 0 is a click from the keyboard.
+  const result = press(pick.value, { beat, shift: event.shiftKey, keyboard: event.detail === 0 })
+  pick.value = result.state
+  if (result.toggle) emit('change', toggleSwitch(props.switches, beat))
 }
 
 function fill(step: number): void {
@@ -87,15 +71,15 @@ function clear(): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (event.key === 'Escape') selection.value = undefined
+  if (event.key === 'Escape') pick.value = cancel(pick.value)
 }
 
 onMounted(() => {
-  window.addEventListener('pointerup', endDrag)
+  window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('pointerup', endDrag)
+  window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('keydown', onKey)
 })
 
@@ -184,9 +168,9 @@ function cellText(beat: number): string {
                 :class="cellClass(beat, b * BEATS_PER_BAR + c)"
                 :aria-pressed="switches.includes(beat)"
                 :aria-label="formatBarBeat(beat, origin)"
-                @pointerdown="startDrag($event, beat)"
-                @pointerenter="dragOver($event, beat)"
-                @click="press($event, beat)"
+                @pointerdown="onPointerDown($event, beat)"
+                @pointerenter="onPointerEnter($event, beat)"
+                @click="onClick($event, beat)"
               >
                 {{ cellText(beat) }}
               </button>
