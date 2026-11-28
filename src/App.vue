@@ -16,6 +16,7 @@ import { beatsBeforeEnd } from './core/timelineCells'
 import { cutStartTimes } from './core/waveform'
 import { useClicks } from './composables/useClicks'
 import { useExport } from './composables/useExport'
+import { useOrigin } from './composables/useOrigin'
 import { usePlayback } from './composables/usePlayback'
 import { useSwitches } from './composables/useSwitches'
 import { useWaveform } from './composables/useWaveform'
@@ -40,6 +41,11 @@ const { switches, edit: editSwitches } = useSwitches(
   analysis,
   computed(() => switchableBeats.value.length),
   computed(() => images.value.length),
+  density,
+)
+const { origin, setOrigin } = useOrigin(
+  analysis,
+  computed(() => switchableBeats.value.length),
   density,
 )
 const plan = computed(() =>
@@ -184,7 +190,9 @@ onBeforeUnmount(revokeImages)
         :switches="switches"
         :image-count="images.length"
         :current-time="playback.currentTime.value"
+        :origin="origin"
         @change="editSwitches"
+        @origin="setOrigin"
       />
       <CutTable :plan="plan" :images="images" :active-index="activeIndex" @seek="seekToCut" />
     </div>
