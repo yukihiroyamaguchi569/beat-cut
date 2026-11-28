@@ -34,7 +34,6 @@ describe('buildCutTableFromSwitches: patterns at 30 fps', () => {
     expect(cuts.map((c) => c.startFrame)).toEqual(
       switches.map((s) => Math.round((beats[s] ?? 0) * 30)),
     )
-    expect(cuts.map((c) => c.startTime)).toEqual(switches.map((s) => beats[s]))
     expect(cuts.map((c) => c.imageIndex)).toEqual(switches.map((_, i) => i))
     const firstFrame = Math.round((beats[switches[0] ?? 0] ?? 0) * 30)
     expect(frameSum(cuts)).toBe(Math.round(duration * 30) - firstFrame)
@@ -58,8 +57,8 @@ describe('buildCutTableFromSwitches: patterns at 30 fps', () => {
       fps: 10,
     })
     expect(cuts).toEqual([
-      { imageIndex: 0, startTime: 0, startFrame: 0, frameCount: 30 },
-      { imageIndex: 1, startTime: 3, startFrame: 30, frameCount: 70 },
+      { imageIndex: 0, startFrame: 0, frameCount: 30 },
+      { imageIndex: 1, startFrame: 30, frameCount: 70 },
     ])
   })
 
@@ -83,7 +82,7 @@ describe('buildCutTableFromSwitches: patterns at 30 fps', () => {
       duration: 2,
       fps: 10,
     })
-    expect(cuts).toEqual([{ imageIndex: 0, startTime: 0, startFrame: 0, frameCount: 20 }])
+    expect(cuts).toEqual([{ imageIndex: 0, startFrame: 0, frameCount: 20 }])
   })
 })
 
