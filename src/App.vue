@@ -160,7 +160,7 @@ onBeforeUnmount(revokeImages)
     @toggle-materials="materialsOpen = !materialsOpen"
     @export="exportCuts"
   />
-  <main class="layout" :class="{ ready: analysis }">
+  <main class="layout">
     <MaterialsPanel
       v-if="!analysis || materialsOpen"
       v-model:density="density"
@@ -176,7 +176,7 @@ onBeforeUnmount(revokeImages)
       @images="selectImages"
       @analyze="analyze"
     />
-    <div v-if="analysis" class="columns">
+    <div v-if="analysis && plan" class="columns">
       <div class="column">
         <PreviewPlayer
           v-model:click="clickMode"

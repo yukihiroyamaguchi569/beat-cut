@@ -6,7 +6,7 @@ import { cutBeats } from '../core/labels'
 import { revealScrollTop } from '../core/playhead'
 
 const props = defineProps<{
-  plan: CutPlan | undefined
+  plan: CutPlan
   images: readonly { name: string; url: string }[]
   /** Index in plan.cuts of the row on screen now, or -1. */
   activeIndex: number
@@ -17,7 +17,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ seek: [index: number] }>()
 
-const cuts = computed(() => (props.plan?.ok ? props.plan.cuts : []))
+const cuts = computed(() => (props.plan.ok ? props.plan.cuts : []))
 const beatsOfCuts = computed(() =>
   cutBeats(cuts.value, props.switches, props.images.length, props.beatCount),
 )
@@ -53,8 +53,7 @@ watch(
       <h2>カット表</h2>
       <span v-if="cuts.length > 0" class="note">全 {{ cuts.length }} 行</span>
     </div>
-    <p v-if="!plan" class="note">曲を選んで「拍を調べる」を押すと、表が出ます</p>
-    <p v-else-if="!plan.ok" class="error" role="alert">表を作れません: {{ plan.reason }}</p>
+    <p v-if="!plan.ok" class="error" role="alert">表を作れません: {{ plan.reason }}</p>
     <p v-else-if="plan.cuts.length === 0" class="note">
       {{
         images.length === 0 ? '画像のフォルダを選ぶと、表が出ます' : '表に出せるカットがありません'
