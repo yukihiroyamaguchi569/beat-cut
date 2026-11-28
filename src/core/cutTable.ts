@@ -27,6 +27,17 @@ export interface Cut {
   frameCount: number
 }
 
+export interface SwitchCutInput {
+  /** Beat times in seconds, strictly ascending. */
+  beats: readonly number[]
+  /** Beat indices to switch on, strictly ascending. Switches past imageCount are ignored. */
+  switches: readonly number[]
+  imageCount: number
+  /** Song length in seconds. */
+  duration: number
+  fps?: number
+}
+
 const DEFAULT_FPS = 30
 
 export function buildCutTable(input: CutTableInput): Cut[] {
@@ -36,6 +47,17 @@ export function buildCutTable(input: CutTableInput): Cut[] {
     return []
   }
   const switchTimes = collectSwitchTimes(input)
+  return toCuts(switchTimes, Math.round(input.duration * fps), fps)
+}
+
+/** Cuts that switch on the chosen beats; the last image stays until the song ends. */
+export function buildCutTableFromSwitches(input: SwitchCutInput): Cut[] {
+  const fps = input.fps ?? DEFAULT_FPS
+  validateCommon(input, fps)
+  validateSwitches(input.switches, input.beats, input.duration)
+  const switchTimes = input.switches
+    .slice(0, input.imageCount)
+    .map((beat) => input.beats[beat] ?? input.duration)
   return toCuts(switchTimes, Math.round(input.duration * fps), fps)
 }
 
@@ -93,6 +115,14 @@ function toCuts(switchTimes: readonly number[], endFrame: number, fps: number): 
 }
 
 function validateInput(input: CutTableInput, fps: number): void {
+  validateCommon(input, fps)
+  validateSections(input.sections, input.duration)
+}
+
+function validateCommon(
+  input: Pick<CutTableInput, 'beats' | 'imageCount' | 'duration'>,
+  fps: number,
+): void {
   if (!Number.isFinite(fps) || fps <= 0) throw new Error(`fps must be a positive number: ${fps}`)
   if (!Number.isInteger(input.imageCount) || input.imageCount < 0) {
     throw new Error(`imageCount must be a non-negative integer: ${input.imageCount}`)
@@ -103,7 +133,6 @@ function validateInput(input: CutTableInput, fps: number): void {
     throw new Error(`song length in frames is too large: duration=${input.duration}, fps=${fps}`)
   }
   validateBeats(input.beats)
-  validateSections(input.sections, input.duration)
 }
 
 function assertTime(value: number, name: string): void {
@@ -136,6 +165,27 @@ function validateSections(sections: readonly Section[], duration: number): void 
       throw new Error(
         `sections must be strictly ascending by start: ${name}.start=${section.start}`,
       )
+    }
+  })
+}
+
+function validateSwitches(
+  switches: readonly number[],
+  beats: readonly number[],
+  duration: number,
+): void {
+  switches.forEach((beat, i) => {
+    const name = `switches[${i}]`
+    const time = beats[beat]
+    if (!Number.isInteger(beat) || time === undefined) {
+      throw new Error(`${name} must be a beat index below ${beats.length}: ${beat}`)
+    }
+    if (time >= duration) {
+      throw new Error(`${name} must be a beat before the song ends (${duration}): ${time}`)
+    }
+    const prev = switches[i - 1]
+    if (prev !== undefined && beat <= prev) {
+      throw new Error(`switches must be strictly ascending: ${name}=${beat} after ${prev}`)
     }
   })
 }
