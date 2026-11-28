@@ -11,10 +11,11 @@ import { FPS, planCuts } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
 import { cutIndexAt, cutSeekTime, playheadFrame } from './core/playhead'
 import { DEFAULT_SECTION_ROW, type SectionRow } from './core/sectionRows'
+import { useExport } from './composables/useExport'
 import { usePlayback } from './composables/usePlayback'
 
 const audio = shallowRef<File>()
-const images = shallowRef<{ name: string; url: string }[]>([])
+const images = shallowRef<{ name: string; url: string; file: File }[]>([])
 const analysis = shallowRef<BeatsResult>()
 /** The song whose beats are being fetched. */
 const pendingAudio = shallowRef<File>()
@@ -58,6 +59,17 @@ watch(
   },
 )
 
+const exporter = useExport()
+
+function exportCuts(): void {
+  void exporter.start(
+    audio.value,
+    images.value.map((image) => image.file),
+    cuts.value,
+    FPS,
+  )
+}
+
 function seekToCut(index: number): void {
   const cut = cuts.value[index]
   if (cut) playback.seek(cutSeekTime(cut, FPS))
@@ -78,6 +90,7 @@ function selectImages(files: File[]): void {
   images.value = pickImageFiles(files).map((file) => ({
     name: file.name,
     url: URL.createObjectURL(file),
+    file,
   }))
 }
 
@@ -137,8 +150,11 @@ onBeforeUnmount(revokeImages)
         :frame="playheadFrame(cuts, playback.currentTime.value, FPS)"
         :playing="playback.playing.value"
         :error="playback.error.value"
+        :exporting="exporter.exporting.value"
+        :export-error="exporter.error.value"
         @toggle="playback.toggle"
         @seek="playback.seek"
+        @export="exportCuts"
       />
       <CutTable :plan="plan" :images="images" :active-index="activeIndex" @seek="seekToCut" />
     </div>
