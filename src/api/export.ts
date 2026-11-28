@@ -30,10 +30,18 @@ export async function exportVideo(
     if (!isMp4(response.headers.get('Content-Type'))) {
       throw new Error('サーバーの応答が MP4 の動画ではありません')
     }
-    const video = await response.blob()
+    const video = await readBlob(response)
     if (video.size === 0) throw new Error('サーバーから空の動画が返りました')
     return video
   })
+}
+
+async function readBlob(response: Response): Promise<Blob> {
+  try {
+    return await response.blob()
+  } catch (error) {
+    throw new Error('動画を受け取る途中で通信が切れました', { cause: error })
+  }
 }
 
 function isMp4(contentType: string | null): boolean {

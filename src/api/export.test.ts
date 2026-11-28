@@ -123,6 +123,21 @@ describe('exportVideo: failures', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1)
   })
 
+  it('reports a connection cut while the video is being downloaded', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('ftyp'))
+          controller.error(new TypeError('network error'))
+        },
+      })
+      return mp4Response(stream)
+    })
+    await expect(exportVideo(input, { fetch: fetchFn })).rejects.toThrow(
+      '動画を受け取る途中で通信が切れました',
+    )
+  })
+
   it('shows the server detail for an HTTP error', async () => {
     const fetchFn = vi.fn<typeof fetch>(async () =>
       jsonResponse({ detail: 'FFmpeg が見つかりません' }, 500),
