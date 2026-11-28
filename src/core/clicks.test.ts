@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { beatsInRange, clickBeats, dueClicks, songInStep, songToContextTime } from './clicks'
+import {
+  beatsInRange,
+  clickBeats,
+  dueClicks,
+  outputDelay,
+  songInStep,
+  songToContextTime,
+} from './clicks'
 
 const beats = [0.5, 1, 1.5, 2, 2.5]
 
@@ -128,9 +135,85 @@ describe('songInStep', () => {
   })
 })
 
+describe('outputDelay', () => {
+  it('adds the base and output latency', () => {
+    expect(outputDelay({ baseLatency: 0.01, outputLatency: 0.15 })).toBeCloseTo(0.16)
+  })
+
+  it('counts a missing figure as 0', () => {
+    expect(outputDelay({})).toBe(0)
+    expect(outputDelay({ baseLatency: 0.01 })).toBeCloseTo(0.01)
+    expect(outputDelay({ outputLatency: 0.2 })).toBeCloseTo(0.2)
+  })
+
+  it('counts a non-finite or negative figure as 0', () => {
+    expect(outputDelay({ baseLatency: Number.NaN, outputLatency: 0.1 })).toBeCloseTo(0.1)
+    expect(outputDelay({ baseLatency: 0.01, outputLatency: Number.POSITIVE_INFINITY })).toBeCloseTo(
+      0.01,
+    )
+    expect(outputDelay({ baseLatency: -0.01, outputLatency: -1 })).toBe(0)
+  })
+
+  it('is 0 when both are 0', () => {
+    expect(outputDelay({ baseLatency: 0, outputLatency: 0 })).toBe(0)
+  })
+})
+
 describe('songToContextTime', () => {
   it('shifts song time by the gap between the clocks', () => {
-    expect(songToContextTime(10.5, 10, 100)).toBeCloseTo(100.5)
-    expect(songToContextTime(10, 10, 3)).toBe(3)
+    expect(songToContextTime(10.5, 10, 100, 0)).toBeCloseTo(100.5)
+    expect(songToContextTime(10, 10, 3, 0)).toBe(3)
+  })
+
+  it('books earlier by the output delay', () => {
+    expect(songToContextTime(10.5, 10, 100, 0.15)).toBeCloseTo(100.35)
+  })
+
+  it('books the beat heard one delay from now at the context time now', () => {
+    expect(songToContextTime(10.2, 10, 100, 0.2)).toBeCloseTo(100)
+  })
+})
+
+/**
+ * Runs the look-ahead scheduler as useClicks does, with the song and context clocks moving
+ * together, and returns each booked beat with its booked time and the context time at booking.
+ */
+function simulate(start: number, delay: number, lookahead: number) {
+  const contextOffset = 50
+  const booked: { beat: number; when: number; contextNow: number }[] = []
+  let until: number | undefined
+  for (let songNow = start; songNow < 3; songNow += 0.025) {
+    const contextNow = songNow + contextOffset
+    const due = dueClicks(beats, until, songNow + delay, lookahead)
+    until = due.until
+    for (const beat of due.beats) {
+      booked.push({ beat, when: songToContextTime(beat, songNow, contextNow, delay), contextNow })
+    }
+  }
+  return { booked, contextOffset }
+}
+
+describe('scheduling with an output delay', () => {
+  for (const delay of [0, 0.05, 0.1, 0.25, 0.5]) {
+    it(`books every beat once, never in the past, heard on the beat (delay ${delay})`, () => {
+      const { booked, contextOffset } = simulate(0, delay, 0.1)
+      expect(booked.map((b) => b.beat)).toEqual(beats)
+      for (const { beat, when, contextNow } of booked) {
+        expect(when).toBeGreaterThanOrEqual(contextNow - 1e-9)
+        // Heard `delay` after the booked time, which is when the song reaches the beat.
+        expect(when + delay - contextOffset).toBeCloseTo(beat)
+      }
+    })
+  }
+
+  it('skips only the beats too close to be heard on time when it starts', () => {
+    // Starting at 0.4 with 0.25 s of delay, the beat at 0.5 would be heard 0.15 s late.
+    const { booked } = simulate(0.4, 0.25, 0.1)
+    expect(booked.map((b) => b.beat)).toEqual([1, 1.5, 2, 2.5])
+  })
+
+  it('books a beat exactly one delay ahead at once', () => {
+    const { booked } = simulate(0.25, 0.25, 0.1)
+    expect(booked[0]).toEqual({ beat: 0.5, when: 50.25, contextNow: 50.25 })
   })
 })

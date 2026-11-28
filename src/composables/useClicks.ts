@@ -2,6 +2,7 @@ import { computed, onScopeDispose, watch, type Ref } from 'vue'
 import {
   clickBeats,
   dueClicks,
+  outputDelay,
   songInStep,
   songToContextTime,
   type ClickMode,
@@ -74,10 +75,13 @@ export function useClicks(
     if (!inStep) dropBooked()
     lastReading = reading
     if (!inStep) return
-    const due = dueClicks(clicked.value, scheduledUntil, songNow, LOOKAHEAD)
+    // A click is heard `delay` after its booked time, so the earliest beat it can still meet is
+    // the one heard `delay` from now; look ahead from there, however large the delay is.
+    const delay = outputDelay(context)
+    const due = dueClicks(clicked.value, scheduledUntil, songNow + delay, LOOKAHEAD)
     scheduledUntil = due.until
     for (const beat of due.beats) {
-      output.book(songToContextTime(beat, songNow, context.currentTime))
+      output.book(songToContextTime(beat, songNow, context.currentTime, delay))
     }
   }
 

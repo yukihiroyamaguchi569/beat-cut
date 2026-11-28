@@ -77,7 +77,35 @@ export function songInStep(prev: ClockReading, now: ClockReading, tolerance: num
   return songStep > 0 && Math.abs(songStep - (now.wall - prev.wall)) <= tolerance
 }
 
-/** AudioContext time at which song time `songTime` plays, given both clocks read at one moment. */
-export function songToContextTime(songTime: number, songNow: number, contextNow: number): number {
-  return contextNow + (songTime - songNow)
+/** The latency figures an AudioContext reports (seconds); a browser may lack either. */
+export interface OutputLatency {
+  readonly baseLatency?: number
+  readonly outputLatency?: number
+}
+
+/**
+ * Seconds from the context clock (`currentTime`) until a sample is heard: `baseLatency` (graph to
+ * the audio subsystem) plus `outputLatency` (subsystem to the device). A missing, non-finite or
+ * negative figure counts as 0.
+ */
+export function outputDelay(latency: OutputLatency): number {
+  return latencyOrZero(latency.baseLatency) + latencyOrZero(latency.outputLatency)
+}
+
+function latencyOrZero(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+/**
+ * AudioContext time at which to book song time `songTime` so it is heard with the song, given both
+ * clocks read at one moment and the context's output delay. The song position is taken as what is
+ * heard now; a sample booked on the context is heard `delay` after its booked time.
+ */
+export function songToContextTime(
+  songTime: number,
+  songNow: number,
+  contextNow: number,
+  delay: number,
+): number {
+  return contextNow + (songTime - songNow) - delay
 }
