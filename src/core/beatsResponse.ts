@@ -13,19 +13,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
+function isNonNegativeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function isStrictlyAscending(values: readonly number[]): boolean {
+  return values.every((value, i) => i === 0 || value > (values[i - 1] ?? value))
 }
 
 /** Check the shape of a /api/beats response body. Throws a user-facing message when wrong. */
 export function parseBeatsResponse(body: unknown): BeatsResult {
   if (!isRecord(body)) throw new Error(INVALID_RESPONSE)
   const { beats, tempo, duration } = body
-  if (!Array.isArray(beats) || !beats.every(isFiniteNumber)) {
+  if (!isNonNegativeNumber(tempo)) throw new Error(`${INVALID_RESPONSE}（tempo）`)
+  if (!isNonNegativeNumber(duration)) throw new Error(`${INVALID_RESPONSE}（duration）`)
+  if (!Array.isArray(beats) || !beats.every(isNonNegativeNumber) || !isStrictlyAscending(beats)) {
     throw new Error(`${INVALID_RESPONSE}（beats）`)
   }
-  if (!isFiniteNumber(tempo)) throw new Error(`${INVALID_RESPONSE}（tempo）`)
-  if (!isFiniteNumber(duration)) throw new Error(`${INVALID_RESPONSE}（duration）`)
+  if (beats.some((beat) => beat > duration)) {
+    throw new Error(`${INVALID_RESPONSE}（beats が曲の長さを超えています）`)
+  }
   return { beats: [...beats], tempo, duration }
 }
 

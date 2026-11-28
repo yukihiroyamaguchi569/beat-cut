@@ -32,12 +32,27 @@ describe('parseBeatsResponse', () => {
     ['beats not an array', { beats: '1,2', tempo: 1, duration: 1 }, 'beats'],
     ['a non-number beat', { beats: [1, '2'], tempo: 1, duration: 1 }, 'beats'],
     ['a NaN beat', { beats: [Number.NaN], tempo: 1, duration: 1 }, 'beats'],
+    ['a negative beat', { beats: [-0.1, 1], tempo: 1, duration: 1 }, 'beats'],
+    ['beats out of order', { beats: [1, 0.5], tempo: 1, duration: 1 }, 'beats'],
+    ['a repeated beat', { beats: [0.5, 0.5], tempo: 1, duration: 1 }, 'beats'],
     ['missing tempo', { beats: [], duration: 1 }, 'tempo'],
+    ['a negative tempo', { beats: [], tempo: -76, duration: 1 }, 'tempo'],
+    ['a negative duration', { beats: [], tempo: 1, duration: -1 }, 'duration'],
     ['an infinite tempo', { beats: [], tempo: Infinity, duration: 1 }, 'tempo'],
     ['a string duration', { beats: [], tempo: 1, duration: '1' }, 'duration'],
     ['a null duration', { beats: [], tempo: 1, duration: null }, 'duration'],
   ])('rejects %s', (_, body, field) => {
     expect(() => parseBeatsResponse(body)).toThrow(`（${field}）`)
+  })
+
+  it('accepts a beat exactly at the end of the song', () => {
+    expect(parseBeatsResponse({ beats: [1, 2], tempo: 60, duration: 2 }).beats).toEqual([1, 2])
+  })
+
+  it('rejects a beat after the end of the song', () => {
+    expect(() => parseBeatsResponse({ beats: [1, 2.001], tempo: 60, duration: 2 })).toThrow(
+      'beats が曲の長さを超えています',
+    )
   })
 
   it('copies the beats array', () => {
