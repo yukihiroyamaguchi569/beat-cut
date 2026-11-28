@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
-import { BEATS_PER_BAR, beatIndexAt, formatBarBeat, layoutRows } from '../core/bars'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useDisplay } from '../composables/useDisplay'
+import { WAVEFORM_SAMPLE_RATE, type WaveformStatus } from '../composables/useWaveform'
+import { beatIndexAt, formatBarBeat, layoutRows } from '../core/bars'
 import { cancel, dragTo, endDrag, IDLE, press, startDrag, type PickState } from '../core/beatPicker'
+import { revealScrollTop } from '../core/playhead'
+import { rowIndexOfBeat } from '../core/rowWave'
 import { formatRange, isSelected, selectionRange } from '../core/selection'
 import { clearRange, fillRange, toggleSwitch } from '../core/switches'
 import {
@@ -11,6 +15,8 @@ import {
   unusedSwitchCount,
   usedImageCount,
 } from '../core/timelineCells'
+import { waveformPeaks } from '../core/waveform'
+import TimelineRow from './TimelineRow.vue'
 
 const props = defineProps<{
   /** Beat times after the density is applied. */
@@ -21,8 +27,17 @@ const props = defineProps<{
   currentTime: number
   /** Beat index of the first beat of bar 1. */
   origin: number
+  /** Song length in seconds. */
+  duration: number
+  /** Decoded samples for the waveform, and how far decoding got. */
+  channels: readonly Float32Array[]
+  waveStatus: WaveformStatus
 }>()
-const emit = defineEmits<{ change: [switches: number[]]; origin: [beat: number] }>()
+const emit = defineEmits<{
+  change: [switches: number[]]
+  origin: [beat: number]
+  seek: [time: number]
+}>()
 
 const FILL_STEPS = [1, 2, 4]
 
@@ -31,6 +46,33 @@ const cells = computed(() => beatCells(props.beats.length, props.switches, props
 const used = computed(() => usedImageCount(props.switches.length, props.imageCount))
 const unused = computed(() => unusedSwitchCount(props.switches.length, props.imageCount))
 const playingBeat = computed(() => beatIndexAt(props.beats, props.currentTime))
+const playingRow = computed(() => rowIndexOfBeat(rows.value, playingBeat.value))
+
+/** Slices per second of the song for the waveform: finer than any row draws it. */
+const PEAKS_PER_SECOND = 1000
+const decodedSeconds = computed(() => (props.channels[0]?.length ?? 0) / WAVEFORM_SAMPLE_RATE)
+const peaks = computed(() =>
+  waveformPeaks(props.channels, Math.ceil(decodedSeconds.value * PEAKS_PER_SECOND)),
+)
+const peaksPerSecond = computed(() =>
+  decodedSeconds.value > 0 ? peaks.value.length / decodedSeconds.value : 0,
+)
+const display = useDisplay()
+
+const scroller = ref<HTMLElement>()
+// Keep the playing row visible inside the scrolling rows, without moving the page.
+watch(playingRow, async (index) => {
+  await nextTick()
+  const view = scroller.value
+  const row = view?.children[index]
+  if (!view || !(row instanceof HTMLElement)) return
+  const viewRect = view.getBoundingClientRect()
+  const rowRect = row.getBoundingClientRect()
+  view.scrollTop = revealScrollTop(
+    { scrollTop: view.scrollTop, height: view.clientHeight, topInset: 0 },
+    { top: rowRect.top - viewRect.top + view.scrollTop, height: rowRect.height },
+  )
+})
 
 const pick = shallowRef<PickState>(IDLE)
 const selection = computed(() => pick.value.selection)
@@ -82,11 +124,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('keydown', onKey)
 })
-
-/** The 4 columns of one bar in a row. */
-function barColumns(cells: readonly (number | null)[], bar: number): (number | null)[] {
-  return cells.slice(bar * BEATS_PER_BAR, (bar + 1) * BEATS_PER_BAR)
-}
 
 function cellClass(beat: number, column: number) {
   const cell = cells.value[beat]
@@ -153,32 +190,41 @@ function cellText(beat: number): string {
     <p v-if="unused > 0" class="note">
       切り替えが画像より {{ unused }} 個多いので、余りは使われません
     </p>
-    <div class="timeline">
-      <div v-for="(row, r) in rows" :key="r" class="timeline-row">
-        <div v-for="(bar, b) in row.bars" :key="b" class="timeline-bar">
-          <span class="bar-number">{{
-            bar !== null && barColumns(row.cells, b).some((beat) => beat !== null) ? bar : ''
-          }}</span>
-          <div class="bar-cells">
-            <template v-for="(beat, c) in barColumns(row.cells, b)" :key="c">
-              <button
-                v-if="beat !== null"
-                type="button"
-                class="beat"
-                :class="cellClass(beat, b * BEATS_PER_BAR + c)"
-                :aria-pressed="switches.includes(beat)"
-                :aria-label="formatBarBeat(beat, origin)"
-                @pointerdown="onPointerDown($event, beat)"
-                @pointerenter="onPointerEnter($event, beat)"
-                @click="onClick($event, beat)"
-              >
-                {{ cellText(beat) }}
-              </button>
-              <span v-else class="beat blank"></span>
-            </template>
-          </div>
-        </div>
-      </div>
+    <p v-if="waveStatus === 'loading'" class="note">波形を読み込んでいます…</p>
+    <p v-else-if="waveStatus === 'error'" class="note">この曲は波形を出せません</p>
+    <div ref="scroller" class="timeline">
+      <TimelineRow
+        v-for="(row, r) in rows"
+        :key="r"
+        :row="row"
+        :beats="beats"
+        :duration="duration"
+        :origin="origin"
+        :peaks="peaks"
+        :peaks-per-second="peaksPerSecond"
+        :ratio="display.ratio.value"
+        :dark="display.dark.value"
+        :playing="r === playingRow"
+        :current-time="currentTime"
+        @seek="emit('seek', $event)"
+      >
+        <template #cell="{ beat, column }">
+          <button
+            v-if="beat !== null"
+            type="button"
+            class="beat"
+            :class="cellClass(beat, column)"
+            :aria-pressed="switches.includes(beat)"
+            :aria-label="formatBarBeat(beat, origin)"
+            @pointerdown="onPointerDown($event, beat)"
+            @pointerenter="onPointerEnter($event, beat)"
+            @click="onClick($event, beat)"
+          >
+            {{ cellText(beat) }}
+          </button>
+          <span v-else class="beat blank"></span>
+        </template>
+      </TimelineRow>
     </div>
     <p class="note">
       マスを押すと、その拍で切り替える・切り替えないが入れ替わります。ドラッグで範囲を選べます（Shift

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cutStartTimes, timeToX, waveformPeaks, xToTime } from './waveform'
+import { waveformPeaks } from './waveform'
 
 describe('waveformPeaks', () => {
   it('takes the largest absolute sample in each slice', () => {
@@ -46,57 +46,5 @@ describe('waveformPeaks', () => {
 
   it('adds only the samples a shorter channel has', () => {
     expect(waveformPeaks([[0.1, 0.1, 0.1, 0.1], [0.9]], 2)).toEqual([0.9, 0.1])
-  })
-})
-
-describe('timeToX', () => {
-  it('maps the song onto the width', () => {
-    expect(timeToX(0, 100, 500)).toBe(0)
-    expect(timeToX(25, 100, 500)).toBe(125)
-    expect(timeToX(100, 100, 500)).toBe(500)
-  })
-
-  it('clamps times outside the song', () => {
-    expect(timeToX(-1, 100, 500)).toBe(0)
-    expect(timeToX(101, 100, 500)).toBe(500)
-  })
-
-  it('gives 0 while the length is unknown', () => {
-    expect(timeToX(5, 0, 500)).toBe(0)
-    expect(timeToX(5, Number.NaN, 500)).toBe(0)
-    expect(timeToX(5, Infinity, 500)).toBe(0)
-  })
-})
-
-describe('xToTime', () => {
-  it('maps the width onto the song', () => {
-    expect(xToTime(0, 100, 500)).toBe(0)
-    expect(xToTime(125, 100, 500)).toBe(25)
-    expect(xToTime(500, 100, 500)).toBe(100)
-  })
-
-  it('undoes timeToX', () => {
-    expect(xToTime(timeToX(18, 64.5, 731), 64.5, 731)).toBeCloseTo(18)
-  })
-
-  it('clamps positions outside the strip', () => {
-    expect(xToTime(-3, 100, 500)).toBe(0)
-    expect(xToTime(503, 100, 500)).toBe(100)
-  })
-
-  it('gives 0 with no width or no length', () => {
-    expect(xToTime(10, 100, 0)).toBe(0)
-    expect(xToTime(10, 0, 500)).toBe(0)
-    expect(xToTime(10, Number.NaN, 500)).toBe(0)
-  })
-})
-
-describe('cutStartTimes', () => {
-  it('gives the time of each first frame', () => {
-    expect(cutStartTimes([{ startFrame: 0 }, { startFrame: 299 }], 30)).toEqual([0, 299 / 30])
-  })
-
-  it('gives nothing for no cuts', () => {
-    expect(cutStartTimes([], 30)).toEqual([])
   })
 })

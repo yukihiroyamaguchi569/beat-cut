@@ -1,7 +1,7 @@
 import { ref, shallowRef, watch, type Ref } from 'vue'
 
 /** Enough for the outline of the waveform, and keeps a long song small in memory. */
-const DECODE_SAMPLE_RATE = 8000
+export const WAVEFORM_SAMPLE_RATE = 8000
 
 export type WaveformStatus = 'none' | 'loading' | 'ready' | 'error'
 
@@ -18,7 +18,7 @@ export function useWaveform(file: Readonly<Ref<File | undefined>>) {
       if (!next) return
       try {
         // An offline context needs no user action and holds no audio device.
-        const context = new OfflineAudioContext(1, 1, DECODE_SAMPLE_RATE)
+        const context = new OfflineAudioContext(1, 1, WAVEFORM_SAMPLE_RATE)
         const buffer = await context.decodeAudioData(await next.arrayBuffer())
         if (file.value !== next) return
         channels.value = Array.from({ length: buffer.numberOfChannels }, (_, i) =>

@@ -5,7 +5,6 @@ import CutTable from './components/CutTable.vue'
 import MaterialsPanel from './components/MaterialsPanel.vue'
 import PreviewPlayer from './components/PreviewPlayer.vue'
 import TimelineGrid from './components/TimelineGrid.vue'
-import WaveformView from './components/WaveformView.vue'
 import { applyBeatDensity, medianInterval, type BeatDensity } from './core/beatDensity'
 import type { BeatsResult } from './core/beatsResponse'
 import type { ClickMode } from './core/clicks'
@@ -13,7 +12,6 @@ import { FPS, planCutsFromSwitches } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
 import { cutIndexAt, cutSeekTime, playheadFrame } from './core/playhead'
 import { beatsBeforeEnd } from './core/timelineCells'
-import { cutStartTimes } from './core/waveform'
 import { useClicks } from './composables/useClicks'
 import { useExport } from './composables/useExport'
 import { useOrigin } from './composables/useOrigin'
@@ -64,7 +62,6 @@ const playback = usePlayback(audio)
 const clicks = useClicks(clickMode, beats, playback)
 const waveform = useWaveform(audio)
 const cuts = computed(() => (plan.value?.ok ? plan.value.cuts : []))
-const cutTimes = computed(() => cutStartTimes(cuts.value, FPS))
 const activeIndex = computed(() => cutIndexAt(cuts.value, playback.currentTime.value, FPS))
 const activeImageUrl = computed(() => {
   const cut = cuts.value[activeIndex.value]
@@ -173,17 +170,7 @@ onBeforeUnmount(revokeImages)
         @toggle="togglePlayback"
         @seek="playback.seek"
         @export="exportCuts"
-      >
-        <WaveformView
-          :channels="waveform.channels.value"
-          :status="waveform.status.value"
-          :duration="playback.duration.value"
-          :beats="beats"
-          :cut-times="cutTimes"
-          :current-time="playback.currentTime.value"
-          @seek="playback.seek"
-        />
-      </PreviewPlayer>
+      />
       <TimelineGrid
         v-if="analysis"
         :beats="switchableBeats"
@@ -191,8 +178,12 @@ onBeforeUnmount(revokeImages)
         :image-count="images.length"
         :current-time="playback.currentTime.value"
         :origin="origin"
+        :duration="analysis.duration"
+        :channels="waveform.channels.value"
+        :wave-status="waveform.status.value"
         @change="editSwitches"
         @origin="setOrigin"
+        @seek="playback.seek"
       />
       <CutTable :plan="plan" :images="images" :active-index="activeIndex" @seek="seekToCut" />
     </div>
