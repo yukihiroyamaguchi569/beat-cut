@@ -68,7 +68,7 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
 
   onScopeDispose(release)
 
-  return { currentTime, duration, playing, error, toggle, seek }
+  return { currentTime, duration, playing, error, toggle, pause: () => audio.pause(), seek }
 }
 
 /** Calls `callback` on every animation frame between start() and stop(). */

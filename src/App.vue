@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { fetchBeats } from './api/beats'
 import CutTable from './components/CutTable.vue'
 import MaterialsPanel from './components/MaterialsPanel.vue'
@@ -49,6 +49,14 @@ const activeImageUrl = computed(() => {
   const cut = cuts.value[activeIndex.value]
   return cut && images.value[cut.imageIndex]?.url
 })
+
+// The controls disappear with the cut table, so do not leave the song playing unseen.
+watch(
+  () => cuts.value.length === 0,
+  (empty) => {
+    if (empty) playback.pause()
+  },
+)
 
 function seekToCut(index: number): void {
   const cut = cuts.value[index]
