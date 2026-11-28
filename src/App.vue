@@ -12,6 +12,7 @@ import type { ClickMode } from './core/clicks'
 import { FPS, planCutsFromSwitches } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
 import { cutIndexAt, cutSeekTime, playheadFrame } from './core/playhead'
+import { beatsBeforeEnd } from './core/timelineCells'
 import { cutStartTimes } from './core/waveform'
 import { useClicks } from './composables/useClicks'
 import { useExport } from './composables/useExport'
@@ -34,9 +35,10 @@ const clickMode = ref<ClickMode>('off')
 
 const beats = computed(() => applyBeatDensity(analysis.value?.beats ?? [], density.value))
 const interval = computed(() => medianInterval(beats.value))
+const switchableBeats = computed(() => beatsBeforeEnd(beats.value, analysis.value?.duration ?? 0))
 const { switches, edit: editSwitches } = useSwitches(
   analysis,
-  computed(() => beats.value.length),
+  computed(() => switchableBeats.value.length),
   computed(() => images.value.length),
   density,
 )
@@ -178,7 +180,7 @@ onBeforeUnmount(revokeImages)
       </PreviewPlayer>
       <TimelineGrid
         v-if="analysis"
-        :beats="beats"
+        :beats="switchableBeats"
         :switches="switches"
         :image-count="images.length"
         :current-time="playback.currentTime.value"

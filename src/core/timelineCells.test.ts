@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { planCutsFromSwitches } from './cutPlan'
+import { initialSwitches } from './switches'
 import {
   beatCells,
+  beatsBeforeEnd,
   continuesBand,
   imageLabel,
   unusedSwitchCount,
@@ -78,5 +81,24 @@ describe('imageLabel', () => {
     expect(imageLabel(8)).toBe('09')
     expect(imageLabel(9)).toBe('10')
     expect(imageLabel(120)).toBe('121')
+  })
+})
+
+describe('beatsBeforeEnd', () => {
+  it('drops a beat at the song end and keeps the ones before it', () => {
+    expect(beatsBeforeEnd([0, 1, 2, 3], 3)).toEqual([0, 1, 2])
+    expect(beatsBeforeEnd([0, 1, 2], 3)).toEqual([0, 1, 2])
+    expect(beatsBeforeEnd([], 3)).toEqual([])
+  })
+
+  it('keeps the initial and the last offered switches acceptable to the cut table', () => {
+    const beats = [0, 1, 2, 3, 4]
+    const plan = (switches: number[]) =>
+      planCutsFromSwitches({ beats, density: 'normal', switches, imageCount: 10, duration: 4 })
+    // Offering every beat would put the initial second switch on the song end.
+    expect(plan(initialSwitches(beats.length, 10)).ok).toBe(false)
+    const offered = beatsBeforeEnd(beats, 4)
+    expect(plan(initialSwitches(offered.length, 10)).ok).toBe(true)
+    expect(plan([0, offered.length - 1]).ok).toBe(true)
   })
 })

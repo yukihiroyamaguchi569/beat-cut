@@ -46,6 +46,14 @@ export function continuesBand(cell: BeatCell): boolean {
   return cell.kind === 'hold' || (cell.kind === 'unused' && cell.held)
 }
 
+/**
+ * The beats a switch may go on: those before the song ends. A beat at the very end
+ * (the server allows one) would show its image for no frames, so the cut table rejects it.
+ */
+export function beatsBeforeEnd(beats: readonly number[], duration: number): number[] {
+  return beats.filter((beat) => beat < duration)
+}
+
 /** Images that some switch brings on screen. */
 export function usedImageCount(switchCount: number, imageCount: number): number {
   return Math.min(switchCount, imageCount)
