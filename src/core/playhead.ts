@@ -23,9 +23,13 @@ export function cutIndexAt(
   return low - 1
 }
 
-/** Time (seconds) at which the cut appears on screen. */
-export function cutStartTime(cut: Pick<Cut, 'startFrame'>, fps: number): number {
-  return cut.startFrame / fps
+/**
+ * Where to seek to show the cut from its first frame. Browsers keep media time in whole
+ * microseconds and truncate (Chrome reads 17.1666666… back as 17.166666), which would land
+ * just before the boundary and show the previous cut, so aim 2 microseconds past it.
+ */
+export function cutSeekTime(cut: Pick<Cut, 'startFrame'>, fps: number): number {
+  return cut.startFrame / fps + 2e-6
 }
 
 /**

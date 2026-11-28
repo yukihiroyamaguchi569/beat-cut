@@ -8,9 +8,10 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
   const playing = ref(false)
   const error = ref<string>()
   let url: string | undefined
-  const ticker = everyFrame(() => {
+  const syncTime = (): void => {
     currentTime.value = audio.currentTime
-  })
+  }
+  const ticker = everyFrame(syncTime)
 
   audio.addEventListener('play', () => {
     playing.value = true
@@ -20,8 +21,10 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
   audio.addEventListener('pause', () => {
     playing.value = false
     ticker.stop()
-    currentTime.value = audio.currentTime
+    syncTime()
   })
+  // The browser may land the seek elsewhere than asked; show where it really is.
+  audio.addEventListener('seeked', syncTime)
   audio.addEventListener('loadedmetadata', () => {
     duration.value = audio.duration
   })

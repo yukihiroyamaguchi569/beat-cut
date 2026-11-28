@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   cutIndexAt,
-  cutStartTime,
+  cutSeekTime,
   formatClock,
   frameAt,
   revealScrollTop,
@@ -63,12 +63,27 @@ describe('cutIndexAt', () => {
   })
 })
 
-describe('cutStartTime', () => {
-  it('lands on the cut it belongs to', () => {
-    for (const [i, cut] of cuts.entries())
-      expect(cutIndexAt(cuts, cutStartTime(cut, 30), 30)).toBe(i)
-    const odd = [{ startFrame: 299 }, { startFrame: 515 }, { startFrame: 896 }]
-    for (const [i, cut] of odd.entries()) expect(cutIndexAt(odd, cutStartTime(cut, 30), 30)).toBe(i)
+describe('cutSeekTime', () => {
+  // How Chrome reports media time after a seek.
+  const truncateToMicroseconds = (t: number) => Math.floor(t * 1e6) / 1e6
+
+  it('lands on the cut it belongs to, even after the browser truncates the time', () => {
+    for (const fps of [24, 25, 30, 60]) {
+      const many = Array.from({ length: 3000 }, (_, i) => ({ startFrame: i * 3 + 1 }))
+      for (const [i, cut] of many.entries()) {
+        const landed = truncateToMicroseconds(cutSeekTime(cut, fps))
+        expect(cutIndexAt(many, landed, fps)).toBe(i)
+        expect(frameAt(landed, fps)).toBe(cut.startFrame)
+      }
+    }
+  })
+
+  it('stays within a few microseconds of the frame start', () => {
+    for (const startFrame of [0, 299, 515, 540, 1039]) {
+      const late = cutSeekTime({ startFrame }, 30) - startFrame / 30
+      expect(late).toBeGreaterThan(1e-6)
+      expect(late).toBeLessThan(3e-6)
+    }
   })
 })
 

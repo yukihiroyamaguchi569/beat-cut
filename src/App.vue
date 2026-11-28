@@ -9,7 +9,7 @@ import { applyBeatDensity, medianInterval, type BeatDensity } from './core/beatD
 import type { BeatsResult } from './core/beatsResponse'
 import { FPS, planCuts } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
-import { cutIndexAt, cutStartTime, frameAt } from './core/playhead'
+import { cutIndexAt, cutSeekTime, frameAt } from './core/playhead'
 import { DEFAULT_SECTION_ROW, type SectionRow } from './core/sectionRows'
 import { usePlayback } from './composables/usePlayback'
 
@@ -52,7 +52,7 @@ const activeImageUrl = computed(() => {
 
 function seekToCut(index: number): void {
   const cut = cuts.value[index]
-  if (cut) playback.seek(cutStartTime(cut, FPS))
+  if (cut) playback.seek(cutSeekTime(cut, FPS))
 }
 
 function selectAudio(file: File | undefined): void {
