@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { fetchBeats } from './api/beats'
+import AppHeader from './components/AppHeader.vue'
 import CutTable from './components/CutTable.vue'
 import MaterialsPanel from './components/MaterialsPanel.vue'
 import PreviewPlayer from './components/PreviewPlayer.vue'
@@ -10,7 +11,8 @@ import type { BeatsResult } from './core/beatsResponse'
 import type { ClickMode } from './core/clicks'
 import { FPS, planCutsFromSwitches } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
-import { cutIndexAt, cutSeekTime, playheadFrame } from './core/playhead'
+import { materialSummary, nowLabel } from './core/labels'
+import { cutIndexAt, cutSeekTime } from './core/playhead'
 import { beatsBeforeEnd } from './core/timelineCells'
 import { useClicks } from './composables/useClicks'
 import { useExport } from './composables/useExport'
@@ -67,6 +69,20 @@ const activeImageUrl = computed(() => {
   const cut = cuts.value[activeIndex.value]
   return cut && images.value[cut.imageIndex]?.url
 })
+
+const summary = computed(() =>
+  analysis.value && audio.value
+    ? materialSummary({
+        audioName: audio.value.name,
+        imageCount: images.value.length,
+        tempo: analysis.value.tempo,
+        beatCount: beats.value.length,
+      })
+    : undefined,
+)
+/** The materials panel, folded away once the beats are known; always shown before that. */
+const materialsOpen = ref(false)
+watch(analysis, () => (materialsOpen.value = false))
 
 // The controls disappear with the beats, so do not leave the song playing unseen.
 watch(
@@ -136,56 +152,68 @@ onBeforeUnmount(revokeImages)
 </script>
 
 <template>
-  <header class="app-header">
-    <h1>beat-cut</h1>
-  </header>
-  <main class="layout">
-    <div class="column">
-      <MaterialsPanel
-        v-model:density="density"
-        :audio-name="audio?.name"
-        :image-count="images.length"
-        :loading="loading"
-        :error="error"
-        :analysis="analysis"
-        :beat-count="beats.length"
-        :interval="interval"
-        @audio="selectAudio"
-        @images="selectImages"
-        @analyze="analyze"
-      />
-    </div>
-    <div class="column">
-      <PreviewPlayer
-        v-if="analysis"
-        v-model:click="clickMode"
-        :image-url="activeImageUrl"
-        :current-time="playback.currentTime.value"
-        :duration="playback.duration.value"
-        :frame="playheadFrame(cuts, playback.currentTime.value, FPS)"
-        :playing="playback.playing.value"
-        :error="playback.error.value"
-        :exporting="exporter.exporting.value"
-        :export-error="exporter.error.value"
-        @toggle="togglePlayback"
-        @seek="playback.seek"
-        @export="exportCuts"
-      />
-      <TimelineGrid
-        v-if="analysis"
-        :beats="switchableBeats"
-        :switches="switches"
-        :image-count="images.length"
-        :current-time="playback.currentTime.value"
-        :origin="origin"
-        :duration="analysis.duration"
-        :channels="waveform.channels.value"
-        :wave-status="waveform.status.value"
-        @change="editSwitches"
-        @origin="setOrigin"
-        @seek="playback.seek"
-      />
-      <CutTable :plan="plan" :images="images" :active-index="activeIndex" @seek="seekToCut" />
+  <AppHeader
+    :summary="summary"
+    :materials-open="materialsOpen"
+    :exporting="exporter.exporting.value"
+    :export-error="exporter.error.value"
+    @toggle-materials="materialsOpen = !materialsOpen"
+    @export="exportCuts"
+  />
+  <main class="layout" :class="{ ready: analysis }">
+    <MaterialsPanel
+      v-if="!analysis || materialsOpen"
+      v-model:density="density"
+      class="materials"
+      :audio-name="audio?.name"
+      :image-count="images.length"
+      :loading="loading"
+      :error="error"
+      :analysis="analysis"
+      :beat-count="beats.length"
+      :interval="interval"
+      @audio="selectAudio"
+      @images="selectImages"
+      @analyze="analyze"
+    />
+    <div v-if="analysis" class="columns">
+      <div class="column">
+        <PreviewPlayer
+          v-model:click="clickMode"
+          :image-url="activeImageUrl"
+          :current-time="playback.currentTime.value"
+          :duration="playback.duration.value"
+          :now="nowLabel(switchableBeats, playback.currentTime.value, origin)"
+          :playing="playback.playing.value"
+          :error="playback.error.value"
+          @toggle="togglePlayback"
+          @seek="playback.seek"
+        />
+        <CutTable
+          :plan="plan"
+          :images="images"
+          :active-index="activeIndex"
+          :switches="switches"
+          :beat-count="switchableBeats.length"
+          :origin="origin"
+          @seek="seekToCut"
+        />
+      </div>
+      <div class="column">
+        <TimelineGrid
+          :beats="switchableBeats"
+          :switches="switches"
+          :image-count="images.length"
+          :current-time="playback.currentTime.value"
+          :origin="origin"
+          :duration="analysis.duration"
+          :channels="waveform.channels.value"
+          :wave-status="waveform.status.value"
+          @change="editSwitches"
+          @origin="setOrigin"
+          @seek="playback.seek"
+        />
+      </div>
     </div>
   </main>
 </template>
