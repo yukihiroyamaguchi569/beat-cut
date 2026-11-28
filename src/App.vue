@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { fetchBeats } from './api/beats'
 import CutTable from './components/CutTable.vue'
 import MaterialsPanel from './components/MaterialsPanel.vue'
+import PreviewPlayer from './components/PreviewPlayer.vue'
 import SectionsPanel from './components/SectionsPanel.vue'
 import { applyBeatDensity, medianInterval, type BeatDensity } from './core/beatDensity'
 import type { BeatsResult } from './core/beatsResponse'
-import { planCuts } from './core/cutPlan'
+import { FPS, planCuts } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
+import { cutIndexAt, cutSeekTime, playheadFrame } from './core/playhead'
 import { DEFAULT_SECTION_ROW, type SectionRow } from './core/sectionRows'
+import { usePlayback } from './composables/usePlayback'
 
 const audio = shallowRef<File>()
 const images = shallowRef<{ name: string; url: string }[]>([])
@@ -38,6 +41,27 @@ const plan = computed(() =>
       })
     : undefined,
 )
+
+const playback = usePlayback(audio)
+const cuts = computed(() => (plan.value?.ok ? plan.value.cuts : []))
+const activeIndex = computed(() => cutIndexAt(cuts.value, playback.currentTime.value, FPS))
+const activeImageUrl = computed(() => {
+  const cut = cuts.value[activeIndex.value]
+  return cut && images.value[cut.imageIndex]?.url
+})
+
+// The controls disappear with the cut table, so do not leave the song playing unseen.
+watch(
+  () => cuts.value.length === 0,
+  (empty) => {
+    if (empty) playback.pause()
+  },
+)
+
+function seekToCut(index: number): void {
+  const cut = cuts.value[index]
+  if (cut) playback.seek(cutSeekTime(cut, FPS))
+}
 
 function selectAudio(file: File | undefined): void {
   audio.value = file
@@ -105,7 +129,18 @@ onBeforeUnmount(revokeImages)
       <SectionsPanel v-model:rows="rows" @add="addRow" @remove="removeRow" />
     </div>
     <div class="column">
-      <CutTable :plan="plan" :images="images" />
+      <PreviewPlayer
+        v-if="cuts.length > 0"
+        :image-url="activeImageUrl"
+        :current-time="playback.currentTime.value"
+        :duration="playback.duration.value"
+        :frame="playheadFrame(cuts, playback.currentTime.value, FPS)"
+        :playing="playback.playing.value"
+        :error="playback.error.value"
+        @toggle="playback.toggle"
+        @seek="playback.seek"
+      />
+      <CutTable :plan="plan" :images="images" :active-index="activeIndex" @seek="seekToCut" />
     </div>
   </main>
 </template>
