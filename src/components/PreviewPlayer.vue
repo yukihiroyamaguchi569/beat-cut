@@ -9,8 +9,10 @@ defineProps<{
   frame: number
   playing: boolean
   error: string | undefined
+  exporting: boolean
+  exportError: string | undefined
 }>()
-const emit = defineEmits<{ toggle: []; seek: [time: number] }>()
+const emit = defineEmits<{ toggle: []; seek: [time: number]; export: [] }>()
 
 function seekTo(event: Event): void {
   if (event.target instanceof HTMLInputElement) emit('seek', event.target.valueAsNumber)
@@ -39,5 +41,11 @@ function seekTo(event: Event): void {
       <span class="clock">フレーム {{ frame }}</span>
     </div>
     <p v-if="error" class="error" role="alert">再生できません: {{ error }}</p>
+    <div class="transport">
+      <button type="button" :disabled="exporting" @click="emit('export')">
+        {{ exporting ? '書き出しています…' : 'MP4 を書き出す' }}
+      </button>
+    </div>
+    <p v-if="exportError" class="error" role="alert">書き出せません: {{ exportError }}</p>
   </section>
 </template>
