@@ -121,6 +121,32 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* A label that looks like a secondary button; the native file input inside it cannot be relabelled. */
+.file-button {
+  position: relative;
+  align-self: flex-start;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.file-button:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Hidden from view but still focusable and clickable through the label. */
+.file-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .stats {
   display: grid;
   grid-template-columns: auto 1fr;
