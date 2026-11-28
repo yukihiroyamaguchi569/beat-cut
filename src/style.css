@@ -193,20 +193,6 @@ th {
   font-size: 0.85rem;
 }
 
-.sections {
-  margin-bottom: 12px;
-}
-
-.sections input {
-  width: 100%;
-  font: inherit;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--text);
-}
-
 .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
