@@ -12,7 +12,9 @@
     "lint": "eslint .",
     "typecheck": "vue-tsc -b",
     "test": "vitest run",
-    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test"
+    "server": "uv --directory server run beat-cut-server",
+    "verify:server": "uv --directory server run ruff check && uv --directory server run ruff format --check && uv --directory server run pytest",
+    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run verify:server"
   },
   "dependencies": {
     "vue": "^3.5.44"
