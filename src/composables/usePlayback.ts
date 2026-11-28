@@ -8,6 +8,8 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
   const duration = ref(0)
   const playing = ref(false)
   const error = ref<string>()
+  /** Counts seeks, so others can tell the play position jumped. */
+  const seeks = ref(0)
   let url: string | undefined
   const ticker = trackAudio(audio, { currentTime, duration, playing, error })
 
@@ -46,11 +48,23 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
   function seek(time: number): void {
     audio.currentTime = time
     currentTime.value = time
+    seeks.value++
   }
 
   onScopeDispose(release)
 
-  return { currentTime, duration, playing, error, toggle, pause: () => audio.pause(), seek }
+  return {
+    currentTime,
+    duration,
+    playing,
+    error,
+    seeks,
+    /** Play position read from the element now, finer than `currentTime`, which follows frames. */
+    position: () => audio.currentTime,
+    toggle,
+    pause: () => audio.pause(),
+    seek,
+  }
 }
 
 interface PlaybackState {
