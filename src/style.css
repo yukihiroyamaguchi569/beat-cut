@@ -137,11 +137,16 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
-.density {
+.density,
+.choice {
   border: 1px solid var(--border);
   border-radius: 6px;
   display: flex;
   gap: 16px;
+}
+
+.choice {
+  margin-top: 12px;
 }
 
 table {

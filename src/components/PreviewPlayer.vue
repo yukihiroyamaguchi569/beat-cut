@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ClickMode } from '../core/clicks'
 import { formatClock } from '../core/playhead'
 
 defineProps<{
@@ -12,7 +13,14 @@ defineProps<{
   exporting: boolean
   exportError: string | undefined
 }>()
+const click = defineModel<ClickMode>('click', { required: true })
 const emit = defineEmits<{ toggle: []; seek: [time: number]; export: [] }>()
+
+const clickOptions: { value: ClickMode; label: string }[] = [
+  { value: 'off', label: 'なし' },
+  { value: 'every', label: '拍ごと' },
+  { value: 'alternate', label: '1 拍おき' },
+]
 
 function seekTo(event: Event): void {
   if (event.target instanceof HTMLInputElement) emit('seek', event.target.valueAsNumber)
@@ -40,6 +48,13 @@ function seekTo(event: Event): void {
       <span class="clock">{{ formatClock(currentTime) }} / {{ formatClock(duration) }} 秒</span>
       <span class="clock">フレーム {{ frame }}</span>
     </div>
+    <fieldset class="choice">
+      <legend>クリック</legend>
+      <label v-for="option in clickOptions" :key="option.value">
+        <input v-model="click" type="radio" name="click" :value="option.value" />
+        {{ option.label }}
+      </label>
+    </fieldset>
     <p v-if="error" class="error" role="alert">再生できません: {{ error }}</p>
     <div class="transport">
       <button type="button" :disabled="exporting" @click="emit('export')">
