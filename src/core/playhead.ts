@@ -68,3 +68,12 @@ export function revealScrollTop(view: ScrollView, row: RowBox): number {
   const overflow = row.top + row.height - (view.scrollTop + view.height)
   return overflow > 0 ? view.scrollTop + overflow : view.scrollTop
 }
+
+/**
+ * Message for a failed audio.play(), or undefined when the play request was only cut short
+ * by a pause or by loading another song, which is not an error the user needs to see.
+ */
+export function playErrorMessage(error: unknown): string | undefined {
+  if (error instanceof DOMException && error.name === 'AbortError') return undefined
+  return error instanceof Error ? error.message : String(error)
+}

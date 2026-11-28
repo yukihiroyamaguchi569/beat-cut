@@ -1,4 +1,5 @@
 import { onScopeDispose, ref, watch, type Ref } from 'vue'
+import { playErrorMessage } from '../core/playhead'
 
 /** Plays the selected song in an <audio> element and tracks the play position every frame. */
 export function usePlayback(file: Readonly<Ref<File | undefined>>) {
@@ -8,26 +9,7 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
   const playing = ref(false)
   const error = ref<string>()
   let url: string | undefined
-  const syncTime = (): void => {
-    currentTime.value = audio.currentTime
-  }
-  const ticker = everyFrame(syncTime)
-
-  audio.addEventListener('play', () => {
-    playing.value = true
-    ticker.start()
-  })
-  // Also fires when the song ends.
-  audio.addEventListener('pause', () => {
-    playing.value = false
-    ticker.stop()
-    syncTime()
-  })
-  // The browser may land the seek elsewhere than asked; show where it really is.
-  audio.addEventListener('seeked', syncTime)
-  audio.addEventListener('loadedmetadata', () => {
-    duration.value = audio.duration
-  })
+  const ticker = trackAudio(audio, { currentTime, duration, playing, error })
 
   function release(): void {
     audio.pause()
@@ -57,7 +39,7 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
     error.value = undefined
     audio.play().catch((e: unknown) => {
       playing.value = !audio.paused
-      error.value = e instanceof Error ? e.message : String(e)
+      error.value = playErrorMessage(e)
     })
   }
 
@@ -69,6 +51,42 @@ export function usePlayback(file: Readonly<Ref<File | undefined>>) {
   onScopeDispose(release)
 
   return { currentTime, duration, playing, error, toggle, pause: () => audio.pause(), seek }
+}
+
+interface PlaybackState {
+  currentTime: Ref<number>
+  duration: Ref<number>
+  playing: Ref<boolean>
+  error: Ref<string | undefined>
+}
+
+/** Mirrors the audio element into `state`; the returned ticker reads the time every frame. */
+function trackAudio(audio: HTMLAudioElement, state: PlaybackState): ReturnType<typeof everyFrame> {
+  const syncTime = (): void => {
+    state.currentTime.value = audio.currentTime
+  }
+  const ticker = everyFrame(syncTime)
+  audio.addEventListener('play', () => {
+    state.playing.value = true
+    ticker.start()
+  })
+  // Also fires when the song ends.
+  audio.addEventListener('pause', () => {
+    state.playing.value = false
+    ticker.stop()
+    syncTime()
+  })
+  // The browser may land the seek elsewhere than asked; show where it really is.
+  audio.addEventListener('seeked', syncTime)
+  audio.addEventListener('error', () => {
+    state.playing.value = false
+    ticker.stop()
+    state.error.value = audio.error?.message || '曲を読めません'
+  })
+  audio.addEventListener('loadedmetadata', () => {
+    state.duration.value = audio.duration
+  })
+  return ticker
 }
 
 /** Calls `callback` on every animation frame between start() and stop(). */

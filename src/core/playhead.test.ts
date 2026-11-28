@@ -3,6 +3,7 @@ import {
   cutIndexAt,
   cutSeekTime,
   formatClock,
+  playErrorMessage,
   frameAt,
   revealScrollTop,
   type ScrollView,
@@ -130,5 +131,22 @@ describe('revealScrollTop', () => {
   it('scrolls down so the row bottom meets the view bottom', () => {
     expect(revealScrollTop(view, { top: 261, height: 40 })).toBe(101)
     expect(revealScrollTop(view, { top: 500, height: 40 })).toBe(340)
+  })
+})
+
+describe('playErrorMessage', () => {
+  it('ignores a play request cut short by pause or a new song', () => {
+    const aborted = new DOMException(
+      'The play() request was interrupted by a call to pause().',
+      'AbortError',
+    )
+    expect(playErrorMessage(aborted)).toBeUndefined()
+  })
+
+  it('reports real failures', () => {
+    expect(playErrorMessage(new DOMException('denied', 'NotAllowedError'))).toBe('denied')
+    expect(playErrorMessage(new DOMException('no source', 'NotSupportedError'))).toBe('no source')
+    expect(playErrorMessage(new Error('boom'))).toBe('boom')
+    expect(playErrorMessage('odd')).toBe('odd')
   })
 })
