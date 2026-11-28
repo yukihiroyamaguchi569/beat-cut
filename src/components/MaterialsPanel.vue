@@ -33,15 +33,21 @@ function selectedFiles(event: Event): File[] {
 <template>
   <section class="panel">
     <h2>素材</h2>
-    <label class="field">
+    <div class="field">
       <span>曲</span>
-      <input type="file" accept="audio/*" @change="emit('audio', selectedFiles($event)[0])" />
-    </label>
+      <label class="file-button">
+        ファイルを選択
+        <input type="file" accept="audio/*" @change="emit('audio', selectedFiles($event)[0])" />
+      </label>
+    </div>
     <p class="note">{{ audioName ?? '曲を選んでください' }}</p>
-    <label class="field">
+    <div class="field">
       <span>画像のフォルダ</span>
-      <input type="file" webkitdirectory @change="emit('images', selectedFiles($event))" />
-    </label>
+      <label class="file-button">
+        フォルダを選択
+        <input type="file" webkitdirectory @change="emit('images', selectedFiles($event))" />
+      </label>
+    </div>
     <p class="note">画像 {{ imageCount }} 枚</p>
 
     <button type="button" :disabled="!audioName || loading" @click="emit('analyze')">
