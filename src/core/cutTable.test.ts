@@ -273,6 +273,10 @@ describe('buildCutTable: invalid inputs', () => {
     expect(() => buildCutTable(base(overrides))).toThrow(message)
   })
 
+  it('throws when the song length in frames is not a safe integer', () => {
+    expect(() => buildCutTable(base({ duration: 2, fps: Number.MAX_VALUE }))).toThrow(/frames/)
+  })
+
   it('validates even when the table would be empty', () => {
     expect(() => buildCutTable(base({ beats: [], fps: 0 }))).toThrow(/fps/)
   })

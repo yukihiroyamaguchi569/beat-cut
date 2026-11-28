@@ -98,6 +98,10 @@ function validateInput(input: CutTableInput, fps: number): void {
     throw new Error(`imageCount must be a non-negative integer: ${input.imageCount}`)
   }
   assertTime(input.duration, 'duration')
+  // Every switch time is checked to be below duration, so this bounds every frame number.
+  if (!Number.isSafeInteger(Math.round(input.duration * fps))) {
+    throw new Error(`song length in frames is too large: duration=${input.duration}, fps=${fps}`)
+  }
   validateBeats(input.beats)
   validateSections(input.sections, input.duration)
 }
