@@ -235,32 +235,6 @@ th {
   min-width: 80px;
 }
 
-.waveform {
-  position: relative;
-  margin-top: 8px;
-}
-
-.waveform canvas {
-  display: block;
-  width: 100%;
-  height: 64px;
-  background: var(--bg);
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.waveform-note {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  font-size: 0.9rem;
-  pointer-events: none;
-}
-
 .clock {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
