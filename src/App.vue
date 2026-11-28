@@ -13,7 +13,12 @@ import { DEFAULT_SECTION_ROW, type SectionRow } from './core/sectionRows'
 const audio = shallowRef<File>()
 const images = shallowRef<{ name: string; url: string }[]>([])
 const analysis = shallowRef<BeatsResult>()
-const loading = ref(false)
+/** The song whose beats are being fetched. */
+const pendingAudio = shallowRef<File>()
+// Only the current song's request counts, so picking another song re-enables the button.
+const loading = computed(
+  () => pendingAudio.value !== undefined && pendingAudio.value === audio.value,
+)
 const error = ref<string>()
 const density = ref<BeatDensity>('normal')
 
@@ -55,7 +60,7 @@ function selectImages(files: File[]): void {
 async function analyze(): Promise<void> {
   const file = audio.value
   if (!file) return
-  loading.value = true
+  pendingAudio.value = file
   error.value = undefined
   try {
     const result = await fetchBeats(file)
@@ -63,7 +68,7 @@ async function analyze(): Promise<void> {
   } catch (e) {
     if (audio.value === file) error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    loading.value = false
+    if (pendingAudio.value === file) pendingAudio.value = undefined
   }
 }
 
