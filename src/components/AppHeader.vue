@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineProps<{
-  /** What the materials are, once the beats are known; undefined hides the materials and export. */
+  /** What the materials are, once the beats are known; undefined hides it and the materials and export buttons. */
   summary: string | undefined
   materialsOpen: boolean
   exporting: boolean

@@ -3,7 +3,7 @@ import type { Cut } from './cutTable'
 import { buildExportRequest } from './exportPlan'
 
 function cut(imageIndex: number, startFrame: number, frameCount: number): Cut {
-  return { imageIndex, startTime: startFrame / 30, startFrame, frameCount }
+  return { imageIndex, startFrame, frameCount }
 }
 
 describe('buildExportRequest', () => {

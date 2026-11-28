@@ -1,8 +1,6 @@
 export interface Cut {
   /** 0-based index of the image shown. */
   imageIndex: number
-  /** Switch time in seconds (before rounding to frames). */
-  startTime: number
   startFrame: number
   frameCount: number
 }
@@ -34,10 +32,9 @@ export function buildCutTableFromSwitches(input: SwitchCutInput): Cut[] {
 function toCuts(switchTimes: readonly number[], endFrame: number, fps: number): Cut[] {
   const frames = switchTimes.map((t) => Math.round(t * fps))
   const cuts: Cut[] = []
-  switchTimes.forEach((startTime, imageIndex) => {
-    const startFrame = frames[imageIndex] ?? endFrame
+  frames.forEach((startFrame, imageIndex) => {
     const frameCount = (frames[imageIndex + 1] ?? endFrame) - startFrame
-    if (frameCount > 0) cuts.push({ imageIndex, startTime, startFrame, frameCount })
+    if (frameCount > 0) cuts.push({ imageIndex, startFrame, frameCount })
   })
   return cuts
 }

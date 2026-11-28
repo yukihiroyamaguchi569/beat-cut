@@ -18,8 +18,8 @@ describe('planCutsFromSwitches', () => {
     expect(planCutsFromSwitches(switchInput())).toEqual({
       ok: true,
       cuts: [
-        { imageIndex: 0, startTime: 0, startFrame: 0, frameCount: 60 },
-        { imageIndex: 1, startTime: 2, startFrame: 60, frameCount: 120 },
+        { imageIndex: 0, startFrame: 0, frameCount: 60 },
+        { imageIndex: 1, startFrame: 60, frameCount: 120 },
       ],
     })
   })
@@ -27,11 +27,11 @@ describe('planCutsFromSwitches', () => {
   it('reads the switch indices against the beats after the density', () => {
     const times = (density: SwitchPlanInput['density']) => {
       const plan = planCutsFromSwitches(switchInput({ density, switches: [1, 2] }))
-      return plan.ok ? plan.cuts.map((c) => c.startTime) : plan.reason
+      return plan.ok ? plan.cuts.map((c) => c.startFrame) : plan.reason
     }
-    expect(times('half')).toEqual([2, 4])
-    expect(times('normal')).toEqual([1, 2])
-    expect(times('double')).toEqual([0.5, 1])
+    expect(times('half')).toEqual([60, 120])
+    expect(times('normal')).toEqual([30, 60])
+    expect(times('double')).toEqual([15, 30])
   })
 
   it('returns the reason instead of throwing for input the table rejects', () => {
