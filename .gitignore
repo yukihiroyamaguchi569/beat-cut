@@ -34,4 +34,8 @@ tasks/todo.md
 
 # Python server
 server/.venv
+server/.pytest_cache
+server/.ruff_cache
+server/.claude
 __pycache__
+*.pyc
