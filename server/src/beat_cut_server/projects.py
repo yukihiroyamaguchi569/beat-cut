@@ -10,6 +10,7 @@ import json
 import math
 import os
 import secrets
+import stat
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -183,6 +184,9 @@ def _create_in_place(dir_fd: int, name: str, text: str) -> None:
         created = os.fstat(fd)
     except BaseException:
         os.close(fd)
+        # Identity is unknown, but this call just created the file under O_EXCL and has
+        # written nothing: remove it only while it is still an empty regular file.
+        _unlink_if_empty(dir_fd, name)
         raise
     try:
         _write_fd(fd, text)
@@ -192,6 +196,13 @@ def _create_in_place(dir_fd: int, name: str, text: str) -> None:
         raise
     finally:
         os.close(fd)
+
+
+def _unlink_if_empty(dir_fd: int, name: str) -> None:
+    with suppress(OSError):
+        current = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        if stat.S_ISREG(current.st_mode) and current.st_size == 0:
+            os.unlink(name, dir_fd=dir_fd)
 
 
 def _unlink_if_same(dir_fd: int, name: str, created: os.stat_result) -> None:

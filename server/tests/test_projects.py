@@ -645,3 +645,45 @@ def test_save_in_a_read_only_folder_is_a_readable_error(
     with pytest.raises(WriteFailed, match="書き込めません"):
         projects.save_script(id_, {**detail["script"], "cuts": []}, detail["version"])
     assert (folder / SCRIPT_NAME).read_text() == before
+
+
+def test_fallback_fstat_failure_leaves_no_empty_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_hard_links: int
+) -> None:
+    folder = make_folder(tmp_path)
+    projects = make_projects(tmp_path)
+
+    def failing_fstat(fd: int) -> os.stat_result:
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(os, "fstat", failing_fstat)
+    with pytest.raises(WriteFailed, match="書き込めません"):
+        projects.create(str(folder), "song.mp3", "panels")
+    monkeypatch.undo()
+
+    assert not (folder / SCRIPT_NAME).exists()
+    assert sorted(p.name for p in folder.iterdir()) == ["panels", "song.mp3"]
+
+
+def test_fallback_fstat_failure_keeps_a_file_with_content(
+    tmp_path: Path, dir_fd: int, monkeypatch: pytest.MonkeyPatch, no_hard_links: int
+) -> None:
+    target = tmp_path / SCRIPT_NAME
+    real_open = os.open
+
+    def open_then_someone_writes(*args: object, **kwargs: object) -> int:
+        fd = real_open(*args, **kwargs)  # type: ignore[arg-type]
+        if args and args[0] == SCRIPT_NAME:
+            target.write_text("theirs")
+        return fd
+
+    def failing_fstat(fd: int) -> os.stat_result:
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(os, "open", open_then_someone_writes)
+    monkeypatch.setattr(os, "fstat", failing_fstat)
+    with pytest.raises(OSError):
+        exclusive_write_at(dir_fd, SCRIPT_NAME, "ours")
+    monkeypatch.undo()
+
+    assert target.read_text() == "theirs"
