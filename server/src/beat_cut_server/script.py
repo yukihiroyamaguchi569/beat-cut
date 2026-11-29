@@ -99,7 +99,7 @@ def index_of(bar: int, beat: int, origin: int) -> int:
 
 
 def at_of(index: int, origin: int) -> str:
-    """ "bar:beat" of a grid index; bars are 0 or negative before `origin`."""
+    """The "bar:beat" of a grid index; bars are 0 or negative before `origin`."""
     bar, beat = divmod(index - origin, BEATS_PER_BAR)
     return f"{bar + 1}:{beat + 1}"
 
