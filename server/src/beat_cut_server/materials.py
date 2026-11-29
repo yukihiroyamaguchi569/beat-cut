@@ -92,14 +92,16 @@ def list_image_dirs(folder: Path) -> list[str]:
     return found + [name for name in subfolders if list_images(folder / name, folder)]
 
 
-def open_regular(path: Path) -> int | None:
-    """A read-only descriptor for `path` if it is a regular file and not itself a symlink,
-    or None. Checking the opened descriptor closes the gap between a check and the read."""
+def open_regular(path: Path) -> tuple[int, int] | None:
+    """A read-only descriptor and the size of `path` if it is a regular file and not itself
+    a symlink, or None. The caller closes the descriptor. Checking the opened descriptor
+    closes the gap between a check of the path and the read."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except (OSError, ValueError):
         return None
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
         os.close(fd)
         return None
-    return fd
+    return fd, info.st_size

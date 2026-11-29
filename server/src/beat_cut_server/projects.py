@@ -123,10 +123,10 @@ def is_script_file(path: Path) -> bool:
 
 def read_script_bytes(path: Path) -> bytes:
     """The script's bytes, read without following a symlink. Raises ProjectNotFound."""
-    fd = open_regular(path)
-    if fd is None:
+    opened = open_regular(path)
+    if opened is None:
         raise ProjectNotFound(path)
-    with os.fdopen(fd, "rb") as file:
+    with os.fdopen(opened[0], "rb") as file:
         return file.read()
 
 

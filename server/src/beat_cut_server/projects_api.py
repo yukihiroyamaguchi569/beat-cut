@@ -2,17 +2,23 @@
 which touches the disk or detects beats, so it runs in the thread pool."""
 
 import json
+import mimetypes
+import os
+from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse, Response
+from starlette.types import Receive, Scope, Send
 
+from .materials import open_regular
 from .projects import Conflict, InvalidRequest, ProjectNotFound, Projects
 
 MAX_JSON_BYTES = 1024 * 1024
 TOO_LARGE_MESSAGE = "リクエストが大きすぎます"
 NOT_FOUND_MESSAGE = "見つかりません"
 NO_CACHE = {"Cache-Control": "no-cache"}
+CHUNK_BYTES = 256 * 1024
 ERROR_STATUS: dict[type[Exception], int] = {
     ProjectNotFound: 404,
     InvalidRequest: 400,
@@ -20,6 +26,41 @@ ERROR_STATUS: dict[type[Exception], int] = {
 }
 
 router = APIRouter(prefix="/api/projects")
+
+
+class DescriptorResponse(Response):
+    """Stream an already opened, already checked file, then close its descriptor.
+
+    Sends at most `size` bytes (the declared Content-Length). A file that shrinks while it
+    is sent ends the response early and the client sees a short download.
+    """
+
+    def __init__(self, fd: int, size: int, media_type: str) -> None:
+        super().__init__(media_type=media_type, headers={**NO_CACHE, "Content-Length": str(size)})
+        self.fd = fd
+        self.size = size
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await send({"type": "http.response.start", "status": 200, "headers": self.raw_headers})
+            remaining = self.size
+            while remaining > 0:
+                chunk = await run_in_threadpool(os.read, self.fd, min(CHUNK_BYTES, remaining))
+                if not chunk:
+                    break  # shrank meanwhile
+                remaining -= len(chunk)
+                await send({"type": "http.response.body", "body": chunk, "more_body": True})
+            await send({"type": "http.response.body", "body": b""})
+        finally:
+            os.close(self.fd)
+
+
+async def _serve(path: Path) -> DescriptorResponse:
+    opened = await run_in_threadpool(open_regular, path)
+    if opened is None:
+        raise ProjectNotFound(path)
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return DescriptorResponse(*opened, media_type=media_type)
 
 
 def _projects(request: Request) -> Projects:
@@ -90,15 +131,13 @@ async def project_version(project_id: str, request: Request) -> dict[str, object
 
 
 @router.get("/{project_id}/audio")
-async def project_audio(project_id: str, request: Request) -> FileResponse:
-    path = await run_in_threadpool(_projects(request).audio_file, project_id)
-    return FileResponse(path, headers=NO_CACHE)
+async def project_audio(project_id: str, request: Request) -> Response:
+    return await _serve(await run_in_threadpool(_projects(request).audio_file, project_id))
 
 
 @router.get("/{project_id}/images/{name}")
-async def project_image(project_id: str, name: str, request: Request) -> FileResponse:
-    path = await run_in_threadpool(_projects(request).image_file, project_id, name)
-    return FileResponse(path, headers=NO_CACHE)
+async def project_image(project_id: str, name: str, request: Request) -> Response:
+    return await _serve(await run_in_threadpool(_projects(request).image_file, project_id, name))
 
 
 @router.put("/{project_id}/script")

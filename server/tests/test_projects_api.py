@@ -1,9 +1,11 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from beat_cut_server import projects_api
 from beat_cut_server.app import DEFAULT_ALLOWED_ORIGINS, create_app
 from beat_cut_server.projects import Projects, project_id
 from beat_cut_server.projects_api import MAX_JSON_BYTES
@@ -567,3 +569,74 @@ def test_unresolvable_material_paths_are_400_on_put_and_a_script_error_on_get(
 def test_nul_in_the_folder_path_is_400(client: TestClient, path: str) -> None:
     response = client.post("/api/projects/open", json={"path": path}, headers=HEADERS)
     assert response.status_code == 400
+
+
+# --- serving from a descriptor ------------------------------------------------------------
+
+
+def test_served_files_have_length_type_and_no_cache(client: TestClient, folder: Path) -> None:
+    (folder / "panels" / "big.webp").write_bytes(bytes(range(256)) * 5000)
+    id_ = create(client, folder)
+
+    image = client.get(f"/api/projects/{id_}/images/big.webp", headers=HEADERS)
+    audio = client.get(f"/api/projects/{id_}/audio", headers=HEADERS)
+
+    assert image.content == bytes(range(256)) * 5000
+    assert image.headers["content-length"] == str(256 * 5000)
+    assert image.headers["content-type"] == "image/webp"
+    assert image.headers["cache-control"] == "no-cache"
+    assert audio.headers["content-type"] == "audio/mpeg"
+    assert audio.headers["content-length"] == "5"
+
+
+@pytest.mark.parametrize("endpoint", ["audio", "images/01.png"])
+def test_a_file_swapped_for_a_symlink_after_the_check_is_404(
+    client: TestClient,
+    folder: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+) -> None:
+    id_ = create(client, folder)
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(b"secret")
+    swapped = folder / "panels" / "swapped.png"
+    swapped.symlink_to(secret)
+    # the check passed, then the checked file was replaced by a symlink
+    monkeypatch.setattr(Projects, "audio_file", lambda self, id_: swapped)
+    monkeypatch.setattr(Projects, "image_file", lambda self, id_, name: swapped)
+
+    response = client.get(f"/api/projects/{id_}/{endpoint}", headers=HEADERS)
+
+    assert response.status_code == 404
+    assert b"secret" not in response.content
+
+
+def test_a_directory_in_place_of_the_file_is_404(
+    client: TestClient, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id_ = create(client, folder)
+    monkeypatch.setattr(Projects, "audio_file", lambda self, id_: folder / "panels")
+
+    assert client.get(f"/api/projects/{id_}/audio", headers=HEADERS).status_code == 404
+
+
+def test_the_descriptor_is_closed_after_sending(
+    client: TestClient, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id_ = create(client, folder)
+    opened: list[int] = []
+    real_open = projects_api.open_regular
+
+    def recording_open(path: Path) -> tuple[int, int] | None:
+        result = real_open(path)
+        if result is not None:
+            opened.append(result[0])
+        return result
+
+    monkeypatch.setattr(projects_api, "open_regular", recording_open)
+    assert client.get(f"/api/projects/{id_}/images/01.png", headers=HEADERS).content == b"img"
+
+    (fd,) = opened
+    with pytest.raises(OSError):
+        os.fstat(fd)
