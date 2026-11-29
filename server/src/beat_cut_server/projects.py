@@ -34,6 +34,7 @@ from .safe_text import first_unencodable
 from .script import (
     SCRIPT_NAME,
     Header,
+    Script,
     ScriptError,
     build_initial,
     finite_float,
@@ -435,6 +436,15 @@ def compute_version(raw: bytes, image_names: list[str]) -> str:
     return digest.hexdigest()
 
 
+@dataclass(frozen=True)
+class Loaded:
+    """A validated script with the beats and images it was checked against."""
+
+    script: Script
+    beats: BeatResult
+    image_names: list[str]
+
+
 class Projects:
     """Everything the project endpoints do, without HTTP. Methods block; call them from a
     thread pool."""
@@ -518,6 +528,14 @@ class Projects:
         beats = self._beats(_audio_path(folder, header.audio))
         state["beats"] = asdict(beats)
         state["script"] = to_json(validate(data, beats, names))
+
+    def load(self, folder: Path) -> Loaded:
+        """Read and validate the script in `folder` (an absolute, resolved path).
+        Raises ProjectNotFound when there is no script file, ScriptError when it is invalid."""
+        data, header = _read_header_text(read_script_bytes(folder / SCRIPT_NAME))
+        names = list_images(_images_dir(folder, header.images), folder)
+        beats = self._beats(_audio_path(folder, header.audio))
+        return Loaded(script=validate(data, beats, names), beats=beats, image_names=names)
 
     def detail(self, id_: str) -> dict[str, object]:
         script_path = self._script_path(id_)
