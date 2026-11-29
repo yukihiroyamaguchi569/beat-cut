@@ -69,15 +69,20 @@ def project_id(script_path: Path) -> str:
     return hashlib.sha256(str(script_path).encode()).hexdigest()[:ID_LENGTH]
 
 
-def atomic_write_text(path: Path, text: str) -> None:
+def atomic_write_text(
+    path: Path, text: str, before_replace: Callable[[], None] | None = None
+) -> None:
     """Write via a temp file in the same directory and os.replace, so readers never see
-    a half-written file."""
+    a half-written file. `before_replace` runs once the temp file is complete and may
+    raise to abandon the write."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(text)
         os.chmod(name, FILE_MODE)
+        if before_replace is not None:
+            before_replace()
         os.replace(name, path)
     except BaseException:
         Path(name).unlink(missing_ok=True)
@@ -417,8 +422,15 @@ class Projects:
             text = self._checked_text(script_path.parent, data)
         except ScriptError as error:
             raise InvalidRequest(str(error)) from error
-        with self._lock:
+
+        def check_unchanged() -> None:
             if self._version(script_path) != base_version:
                 raise Conflict("台本がほかの場所で変更されています。読み込み直してください")
-            atomic_write_text(script_path, text)
+
+        # The lock keeps our own writes apart. Editors outside this process share no lock
+        # with us, so the version is checked again right before the replace; the window
+        # left between that check and os.replace is accepted.
+        with self._lock:
+            check_unchanged()
+            atomic_write_text(script_path, text, before_replace=check_unchanged)
             return self._version(script_path)

@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from beat_cut_server.app import DEFAULT_ALLOWED_ORIGINS, create_app
-from beat_cut_server.projects import project_id
+from beat_cut_server.projects import Projects, project_id
 from beat_cut_server.projects_api import MAX_JSON_BYTES
 from beat_cut_server.script import SCRIPT_NAME
 
@@ -460,3 +460,29 @@ def test_script_replaced_by_a_symlink_is_neither_read_nor_written(
     assert client.get("/api/projects", headers=HEADERS).json() == []
     assert outside.read_text() == before
     assert (folder / SCRIPT_NAME).is_symlink()
+
+
+# --- races ------------------------------------------------------------------------------
+
+
+def test_put_loses_to_an_edit_made_after_the_first_version_check(
+    client: TestClient, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    real_version = Projects._version
+    external = '{"edited": "by hand"}\n'
+
+    def version_then_edit(self: Projects, script_path: Path) -> str:
+        version = real_version(self, script_path)
+        if script_path.read_text() != external:
+            # an editor saves right after the first check passed
+            script_path.write_text(external)
+        return version
+
+    monkeypatch.setattr(Projects, "_version", version_then_edit)
+    response = put_script(client, id_, {**detail["script"], "cuts": []}, detail["version"])
+
+    assert response.status_code == 409
+    assert (folder / SCRIPT_NAME).read_text() == external
+    assert [p.name for p in folder.iterdir() if p.name.startswith(".")] == []
