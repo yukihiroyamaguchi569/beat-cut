@@ -161,6 +161,7 @@ onBeforeUnmount(revokeImages)
     :summary="summary"
     :materials-open="materialsOpen"
     :exporting="exporter.exporting.value"
+    :can-export="cuts.length > 0"
     :export-error="exporter.error.value"
     @toggle-materials="materialsOpen = !materialsOpen"
     @export="exportCuts"

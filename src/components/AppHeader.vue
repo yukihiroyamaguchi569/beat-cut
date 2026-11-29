@@ -4,6 +4,8 @@ defineProps<{
   summary: string | undefined
   materialsOpen: boolean
   exporting: boolean
+  /** Some cut is on screen, so there is a video to export. */
+  canExport: boolean
   exportError: string | undefined
 }>()
 const emit = defineEmits<{ toggleMaterials: []; export: [] }>()
@@ -17,7 +19,12 @@ const emit = defineEmits<{ toggleMaterials: []; export: [] }>()
       <button type="button" class="secondary small" @click="emit('toggleMaterials')">
         {{ materialsOpen ? '素材を閉じる' : '素材を変更' }}
       </button>
-      <button type="button" class="export" :disabled="exporting" @click="emit('export')">
+      <button
+        type="button"
+        class="export"
+        :disabled="exporting || !canExport"
+        @click="emit('export')"
+      >
         {{ exporting ? '書き出しています…' : 'MP4 を書き出す' }}
       </button>
     </template>
