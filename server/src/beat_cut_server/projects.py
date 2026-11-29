@@ -102,14 +102,21 @@ class Entry:
 
 
 def _parse_entry(raw: object) -> Entry | None:
+    """An entry, or None unless it names an absolute script path under that path's own id.
+
+    The registry file can be edited by hand, so it never decides which file gets written.
+    """
     if not isinstance(raw, dict):
         return None
     item = cast(dict[str, object], raw)
     values = (item.get("id"), item.get("scriptPath"), item.get("openedAt"))
     if not all(isinstance(value, str) for value in values):
         return None
-    id_, path, opened_at = cast(tuple[str, str, str], values)
-    return Entry(id=id_, script_path=Path(path), opened_at=opened_at)
+    id_, raw_path, opened_at = cast(tuple[str, str, str], values)
+    path = Path(raw_path)
+    if not path.is_absolute() or path.name != SCRIPT_NAME or project_id(path) != id_:
+        return None
+    return Entry(id=id_, script_path=path, opened_at=opened_at)
 
 
 class Registry:

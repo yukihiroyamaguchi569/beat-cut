@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from beat_cut_server.app import DEFAULT_ALLOWED_ORIGINS, create_app
+from beat_cut_server.projects import project_id
 from beat_cut_server.projects_api import MAX_JSON_BYTES
 from beat_cut_server.script import SCRIPT_NAME
 
@@ -390,3 +391,33 @@ def test_wrong_origin_cannot_put_or_read_files(client: TestClient, folder: Path)
     assert response.status_code == 403
     assert (folder / SCRIPT_NAME).read_text() == before
     assert client.get(f"/api/projects/{id_}/audio", headers=bad).status_code == 403
+
+
+# --- registry poisoning ------------------------------------------------------------
+
+
+def test_poisoned_registry_entries_are_ignored(
+    client: TestClient, folder: Path, data_dir: Path
+) -> None:
+    other = folder / "notes.json"
+    other.write_text("keep me")
+    script = folder / SCRIPT_NAME
+    script.write_text("keep me too")
+    data_dir.mkdir()
+    entries = [
+        # a file that is not a script, under its own correct id
+        {"id": project_id(other), "scriptPath": str(other), "openedAt": "2026"},
+        # a real script under an id that is not its own
+        {"id": "f" * 16, "scriptPath": str(script), "openedAt": "2026"},
+        # a relative path
+        {"id": project_id(Path(SCRIPT_NAME)), "scriptPath": SCRIPT_NAME, "openedAt": "2026"},
+    ]
+    (data_dir / "projects.json").write_text(json.dumps(entries))
+
+    assert client.get("/api/projects", headers=HEADERS).json() == []
+    for entry in entries:
+        id_ = entry["id"]
+        assert client.get(f"/api/projects/{id_}", headers=HEADERS).status_code == 404
+        assert put_script(client, id_, {}, "x").status_code == 404
+    assert other.read_text() == "keep me"
+    assert script.read_text() == "keep me too"
