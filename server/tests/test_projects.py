@@ -24,6 +24,7 @@ from beat_cut_server.projects import (
     Registry,
     atomic_write_text,
     default_data_dir,
+    exclusive_write_text,
     parse_beat_result,
     project_id,
 )
@@ -415,3 +416,51 @@ def test_image_file_only_serves_listed_images(tmp_path: Path) -> None:
         with pytest.raises(ProjectNotFound):
             projects.image_file(id_, name)
     assert projects.audio_file(id_) == folder / "song.mp3"
+
+
+# --- exclusive creation -----------------------------------------------------------------
+
+
+def test_create_never_replaces_a_script_that_appears_after_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = make_folder(tmp_path)
+    script = folder / SCRIPT_NAME
+    script.write_text("written by someone else")
+    # The existence check misses it, as if the file appeared right after the check.
+    real_exists, real_is_symlink = Path.exists, Path.is_symlink
+    monkeypatch.setattr(Path, "exists", lambda p, **kw: p != script and real_exists(p, **kw))
+    monkeypatch.setattr(Path, "is_symlink", lambda p: p != script and real_is_symlink(p))
+
+    with pytest.raises(Conflict):
+        make_projects(tmp_path).create(str(folder), "song.mp3", "panels")
+    assert script.read_text() == "written by someone else"
+    assert sorted(p.name for p in folder.iterdir()) == [SCRIPT_NAME, "panels", "song.mp3"]
+
+
+def test_exclusive_write_removes_a_partial_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / SCRIPT_NAME
+    real_write = os.write
+
+    def write_then_fail(fd: int, data: bytes) -> int:
+        real_write(fd, data[:3])
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "write", write_then_fail)
+    with pytest.raises(OSError, match="disk full"):
+        exclusive_write_text(target, "hello world")
+    monkeypatch.undo()
+    assert not target.exists()
+
+
+def test_exclusive_write_refuses_an_existing_file(tmp_path: Path) -> None:
+    target = tmp_path / SCRIPT_NAME
+    target.write_text("old")
+
+    with pytest.raises(FileExistsError):
+        exclusive_write_text(target, "new")
+    assert target.read_text() == "old"
+    exclusive_write_text(tmp_path / "fresh.json", "new")
+    assert (tmp_path / "fresh.json").read_text() == "new"

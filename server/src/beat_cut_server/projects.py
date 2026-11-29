@@ -89,6 +89,22 @@ def atomic_write_text(
         raise
 
 
+def exclusive_write_text(path: Path, text: str) -> None:
+    """Create `path` with `text`, never replacing anything already there (raises
+    FileExistsError, also for a symlink). A partly written file is removed on failure."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE)
+    try:
+        try:
+            view = memoryview(text.encode("utf-8"))
+            while view:
+                view = view[os.write(fd, view) :]
+        finally:
+            os.close(fd)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def _read_json_file(path: Path) -> object:
     """The file's JSON, or None when it is missing or unreadable."""
     try:
@@ -323,17 +339,22 @@ class Projects:
         folder = _folder_of(path)
         if not isinstance(audio, str) or not isinstance(images, str):
             raise InvalidRequest("audio と images にはフォルダからの相対パスを書いてください")
+        script_path = folder / SCRIPT_NAME
+        exists = Conflict(f"このフォルダにはもう {SCRIPT_NAME} があります")
+        # A quick check before the slow beat detection; the exclusive create below is
+        # what guarantees an existing file is never replaced.
+        if script_path.exists() or script_path.is_symlink():
+            raise exists
         try:
             names = list_images(_images_dir(folder, images), folder)
             beats = self._beats(_audio_path(folder, audio))
         except ScriptError as error:
             raise InvalidRequest(str(error)) from error
         text = serialize(build_initial(audio, images, beats, names))
-        script_path = folder / SCRIPT_NAME
-        with self._lock:
-            if script_path.exists() or script_path.is_symlink():
-                raise Conflict(f"このフォルダにはもう {SCRIPT_NAME} があります")
-            atomic_write_text(script_path, text)
+        try:
+            exclusive_write_text(script_path, text)
+        except FileExistsError as error:
+            raise exists from error
         return self.registry.touch(script_path)
 
     def recent(self) -> list[dict[str, object]]:
