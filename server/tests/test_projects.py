@@ -464,3 +464,16 @@ def test_exclusive_write_refuses_an_existing_file(tmp_path: Path) -> None:
     assert target.read_text() == "old"
     exclusive_write_text(tmp_path / "fresh.json", "new")
     assert (tmp_path / "fresh.json").read_text() == "new"
+
+
+@pytest.mark.parametrize("error", [RuntimeError("loop"), OSError("loop"), ValueError("nul")])
+def test_resolve_errors_mean_not_usable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    root = tmp_path.resolve()
+
+    def fail(*_: object, **__: object) -> Path:
+        raise error
+
+    monkeypatch.setattr(Path, "resolve", fail)
+    assert resolve_inside(root, "song.mp3") is None

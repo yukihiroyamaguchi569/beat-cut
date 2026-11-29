@@ -503,3 +503,67 @@ def test_aliases_with_a_mismatched_extension_are_neither_listed_nor_served(
 
     assert alias not in current(client, id_)["images"]
     assert client.get(f"/api/projects/{id_}/images/{alias}", headers=HEADERS).status_code == 404
+
+
+# --- paths that cannot be resolved ------------------------------------------------------
+
+
+@pytest.fixture
+def loop_folder(folder: Path) -> Path:
+    (folder / "loop.mp3").symlink_to(folder / "loop.mp3")
+    (folder / "loopdir").symlink_to(folder / "loopdir")
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("audio", "images"),
+    [
+        ("so\0ng.mp3", "panels"),
+        ("song.mp3", "pan\0els"),
+        ("loop.mp3", "panels"),
+        ("song.mp3", "loopdir"),
+    ],
+)
+def test_unresolvable_material_paths_are_400_on_create(
+    client: TestClient, loop_folder: Path, audio: str, images: str
+) -> None:
+    response = client.post(
+        "/api/projects",
+        json={"path": str(loop_folder), "audio": audio, "images": images},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 400
+    assert not (loop_folder / SCRIPT_NAME).exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"audio": "so\0ng.mp3"}, {"images": "pan\0els"}, {"audio": "loop.mp3"}, {"images": "loopdir"}],
+)
+def test_unresolvable_material_paths_are_400_on_put_and_a_script_error_on_get(
+    client: TestClient, loop_folder: Path, change: dict[str, str]
+) -> None:
+    id_ = create(client, loop_folder)
+    detail = current(client, id_)
+    before = (loop_folder / SCRIPT_NAME).read_text()
+
+    response = put_script(client, id_, {**detail["script"], **change}, detail["version"])
+
+    assert response.status_code == 400
+    assert (loop_folder / SCRIPT_NAME).read_text() == before
+    key, value = next(iter(change.items()))
+    script = json.loads(before)
+    script[key] = value
+    (loop_folder / SCRIPT_NAME).write_text(json.dumps(script))
+    got = client.get(f"/api/projects/{id_}", headers=HEADERS)
+    assert got.status_code == 200
+    assert got.json()["scriptError"].startswith(f"{key}: ")
+    assert client.get(f"/api/projects/{id_}/version", headers=HEADERS).status_code == 200
+    assert client.get(f"/api/projects/{id_}/audio", headers=HEADERS).status_code in {200, 404}
+
+
+@pytest.mark.parametrize("path", ["/tmp/a\0b", "\0"])
+def test_nul_in_the_folder_path_is_400(client: TestClient, path: str) -> None:
+    response = client.post("/api/projects/open", json={"path": path}, headers=HEADERS)
+    assert response.status_code == 400

@@ -33,7 +33,12 @@ def resolve_inside(root: Path, relative: str) -> Path | None:
     """
     if not relative or Path(relative).is_absolute():
         return None
-    target = (root / relative).resolve()
+    try:
+        target = (root / relative).resolve()
+    # a NUL byte (ValueError), a symlink loop (RuntimeError or OSError, by Python
+    # version) or an unreadable directory: the path is simply not usable
+    except (OSError, RuntimeError, ValueError):
+        return None
     return target if target.is_relative_to(root) else None
 
 
