@@ -140,9 +140,19 @@ def _as_object(data: object) -> dict[str, object]:
     return cast(dict[str, object], data)
 
 
-def _is_number(value: object) -> bool:
-    # bool is a subclass of int, but true/false is never a time
-    return isinstance(value, int | float) and not isinstance(value, bool)
+def finite_float(value: object) -> float | None:
+    """`value` as a finite float, or None for anything else read from untrusted JSON.
+
+    bool is a subclass of int but never a number here, and an integer too large for a
+    float raises OverflowError on conversion, so it counts as not a number.
+    """
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _read_relative_path(data: dict[str, object], key: str, errors: list[str]) -> str:
@@ -190,15 +200,15 @@ def _read_origin(
     data: dict[str, object], beats: Sequence[float] | None, errors: list[str]
 ) -> tuple[float, int] | None:
     """barOneAt snapped to the nearest grid beat, as (time, index). Without beats, index 0."""
-    value = data.get("barOneAt")
-    if not _is_number(value) or not math.isfinite(cast(float, value)):
+    value = finite_float(data.get("barOneAt"))
+    if value is None:
         errors.append("barOneAt は 1 小節目の頭の時刻（秒）を数値で書いてください")
         return None
     if beats is None:
         return None
     if not beats:
-        return float(cast(float, value)), 0
-    origin = snap_index(beats, cast(float, value))
+        return value, 0
+    origin = snap_index(beats, value)
     return beats[origin], origin
 
 

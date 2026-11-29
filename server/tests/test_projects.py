@@ -748,3 +748,31 @@ def test_registry_remembers_in_memory_when_the_file_cannot_be_written(
 
     assert registry.find(id_) == script.resolve()
     assert not (data_dir / "projects.json").exists()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"beats": [10**400], "tempo": 1.0, "duration": 1.0},
+        {"beats": [1.0], "tempo": 10**400, "duration": 1.0},
+        {"beats": [1.0], "tempo": 1.0, "duration": -(10**400)},
+    ],
+)
+def test_parse_beat_result_rejects_huge_integers(raw: object) -> None:
+    assert parse_beat_result(raw) is None
+
+
+@pytest.mark.parametrize("field", ["beats", "tempo", "duration"])
+def test_huge_integer_in_the_cache_means_detect_again(tmp_path: Path, field: str) -> None:
+    audio = tmp_path / "song.mp3"
+    audio.write_bytes(b"audio")
+    detector = FakeDetector()
+    cache = BeatsCache(tmp_path / "cache", detector)
+    cache.get(audio)
+    (entry,) = (tmp_path / "cache").iterdir()
+    data = json.loads(entry.read_text())
+    data[field] = [10**400] if field == "beats" else 10**400
+    entry.write_text(json.dumps(data))
+
+    assert cache.get(audio) == RESULT
+    assert len(detector.calls) == 2

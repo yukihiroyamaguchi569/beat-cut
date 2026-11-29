@@ -7,7 +7,6 @@ tests run against tmp_path with fakes.
 import errno
 import hashlib
 import json
-import math
 import os
 import secrets
 import stat
@@ -36,6 +35,7 @@ from .script import (
     Header,
     ScriptError,
     build_initial,
+    finite_float,
     load_json,
     read_header,
     serialize,
@@ -186,6 +186,7 @@ def _create_in_place(dir_fd: int, name: str, text: str) -> None:
         os.close(fd)
         # Identity is unknown, but this call just created the file under O_EXCL and has
         # written nothing: remove it only while it is still an empty regular file.
+        # Only an empty file can ever be removed here, so no content can be lost.
         _unlink_if_empty(dir_fd, name)
         raise
     try:
@@ -340,29 +341,19 @@ class Registry:
 # --- beats cache ----------------------------------------------------------------------
 
 
-def _is_number(value: object) -> bool:
-    return (
-        isinstance(value, int | float)
-        and not isinstance(value, bool)
-        and math.isfinite(cast(float, value))
-    )
-
-
 def parse_beat_result(raw: object) -> BeatResult | None:
     """A cached result, or None when it is malformed."""
     if not isinstance(raw, dict):
         return None
     item = cast(dict[str, object], raw)
-    beats, tempo, duration = item.get("beats"), item.get("tempo"), item.get("duration")
-    if not isinstance(beats, list) or not all(_is_number(b) for b in beats):
+    raw_beats = item.get("beats")
+    if not isinstance(raw_beats, list):
         return None
-    if not _is_number(tempo) or not _is_number(duration):
+    beats = [finite_float(b) for b in raw_beats]
+    tempo, duration = finite_float(item.get("tempo")), finite_float(item.get("duration"))
+    if tempo is None or duration is None or None in beats:
         return None
-    return BeatResult(
-        beats=[float(b) for b in beats],
-        tempo=float(cast(float, tempo)),
-        duration=float(cast(float, duration)),
-    )
+    return BeatResult(beats=cast(list[float], beats), tempo=tempo, duration=duration)
 
 
 class BeatsCache:

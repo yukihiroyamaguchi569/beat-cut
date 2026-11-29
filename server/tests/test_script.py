@@ -11,6 +11,7 @@ from beat_cut_server.script import (
     apply_grid,
     at_of,
     build_initial,
+    finite_float,
     grid_beats,
     index_of,
     load_json,
@@ -384,3 +385,29 @@ def test_validate_does_not_change_its_input() -> None:
 def test_spare_may_repeat_images_that_cuts_already_use() -> None:
     data = with_changes(spare=["01.png", "07.png", "01.png"])
     assert validate(data, BEATS, IMAGES).spare == ("01.png", "07.png", "01.png")
+
+
+HUGE = 10**400
+
+
+@pytest.mark.parametrize("value", [HUGE, -HUGE])
+def test_huge_integer_bar_one_at_is_an_invalid_bar_one_at(value: int) -> None:
+    assert "barOneAt は" in errors_of(with_changes(barOneAt=value))
+    assert "barOneAt は" in errors_of(load_json(json.dumps(with_changes(barOneAt=value))))
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (1, 1.0),
+        (0.5, 0.5),
+        (HUGE, None),
+        (float("inf"), None),
+        (float("nan"), None),
+        (True, None),
+        ("1", None),
+        (None, None),
+    ],
+)
+def test_finite_float(value: object, expected: float | None) -> None:
+    assert finite_float(value) == expected

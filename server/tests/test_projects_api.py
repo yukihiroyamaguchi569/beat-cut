@@ -745,3 +745,39 @@ def test_read_only_folder_gives_a_readable_json_error(client: TestClient, folder
     for response in (put, created):
         assert response.status_code == 500
         assert "書き込めません" in response.json()["detail"]
+
+
+def test_huge_integer_bar_one_at_is_400_on_put_and_a_script_error_on_get(
+    client: TestClient, folder: Path
+) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    before = (folder / SCRIPT_NAME).read_text()
+    huge = str(10**400)
+    body = json.dumps({"script": detail["script"], "baseVersion": detail["version"]})
+    body = body.replace('"barOneAt": 0.0', f'"barOneAt": {huge}')
+    assert huge in body
+
+    put = client.put(f"/api/projects/{id_}/script", content=body, headers=HEADERS)
+
+    assert put.status_code == 400
+    assert "barOneAt は" in put.json()["detail"]
+    assert (folder / SCRIPT_NAME).read_text() == before
+    (folder / SCRIPT_NAME).write_text(before.replace('"barOneAt": 0.0', f'"barOneAt": {huge}'))
+    got = client.get(f"/api/projects/{id_}", headers=HEADERS)
+    assert got.status_code == 200
+    assert "barOneAt は" in got.json()["scriptError"]
+
+
+def test_huge_integer_in_the_cache_is_detected_again_over_http(
+    client: TestClient, folder: Path, data_dir: Path, detector: FakeDetector
+) -> None:
+    id_ = create(client, folder)
+    (entry,) = (data_dir / "cache").iterdir()
+    entry.write_text(entry.read_text().replace('"tempo": 120.0', f'"tempo": {10**400}'))
+
+    response = client.get(f"/api/projects/{id_}", headers=HEADERS)
+
+    assert response.status_code == 200
+    assert response.json()["beats"]["tempo"] == 120.0
+    assert len(detector.calls) == 2
