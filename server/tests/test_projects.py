@@ -2,6 +2,7 @@ import errno
 import json
 import os
 from collections.abc import Callable, Iterator
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -687,3 +688,63 @@ def test_fallback_fstat_failure_keeps_a_file_with_content(
     monkeypatch.undo()
 
     assert target.read_text() == "theirs"
+
+
+# --- data directory we cannot write to ------------------------------------------------------
+
+
+def test_read_only_data_dir_still_creates_and_opens_projects(
+    tmp_path: Path, read_only: Callable[[Path], None]
+) -> None:
+    folder = make_folder(tmp_path)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    read_only(data_dir)
+    detector = FakeDetector()
+    projects = Projects(data_dir, detector, FakeClock())
+
+    id_ = projects.create(str(folder), "song.mp3", "panels")
+    detail = projects.detail(id_)
+
+    assert detail["beats"] == asdict(RESULT)
+    assert detail["scriptError"] is None
+    assert projects.open(str(folder)) == {"id": id_}
+    assert [entry["id"] for entry in projects.recent()] == [id_]
+    assert list(data_dir.iterdir()) == []
+    # nothing was cached, so every read detects again
+    assert len(detector.calls) == 2
+    projects.detail(id_)
+    assert len(detector.calls) == 3
+
+
+def test_cache_write_failure_returns_the_detected_beats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    audio = tmp_path / "song.mp3"
+    audio.write_bytes(b"audio")
+    detector = FakeDetector()
+    cache = BeatsCache(tmp_path / "cache", detector)
+
+    def disk_full(*_: object, **__: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", disk_full)
+    assert cache.get(audio) == RESULT
+    assert cache.get(audio) == RESULT
+    assert len(detector.calls) == 2
+
+
+def test_registry_remembers_in_memory_when_the_file_cannot_be_written(
+    tmp_path: Path, read_only: Callable[[Path], None]
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    read_only(data_dir)
+    script = tmp_path / SCRIPT_NAME
+    script.write_text("{}")
+    registry = Registry(data_dir / "projects.json", FakeClock())
+
+    id_ = registry.touch(script.resolve())
+
+    assert registry.find(id_) == script.resolve()
+    assert not (data_dir / "projects.json").exists()

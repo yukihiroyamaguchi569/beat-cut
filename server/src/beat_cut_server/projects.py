@@ -295,30 +295,37 @@ def _parse_entry(raw: object) -> Entry | None:
 
 
 class Registry:
-    """Recently opened projects in one JSON file. A missing or corrupt file reads as empty."""
+    """Recently opened projects in one JSON file. A missing or corrupt file reads as empty.
+
+    Entries touched by this process are also kept in memory, so a project still opens when
+    the file cannot be written; it is just not remembered after a restart.
+    """
 
     def __init__(self, path: Path, clock: Clock) -> None:
         self.path = path
         self.clock = clock
         self._lock = threading.Lock()
+        self._touched: dict[str, Entry] = {}
 
     def _read(self) -> list[Entry]:
         data = _read_json_file(self.path)
-        if not isinstance(data, list):
-            return []
-        return [entry for entry in map(_parse_entry, data) if entry is not None]
+        stored = data if isinstance(data, list) else []
+        entries = {e.id: e for e in map(_parse_entry, stored) if e is not None}
+        return list((entries | self._touched).values())
 
     def touch(self, script_path: Path) -> str:
         """Record that the project was opened now and return its id."""
         id_ = project_id(script_path)
         entry = Entry(id=id_, script_path=script_path, opened_at=self.clock().isoformat())
         with self._lock:
-            entries = [e for e in self._read() if e.id != id_] + [entry]
+            self._touched[id_] = entry
             raw = [
                 {"id": e.id, "scriptPath": str(e.script_path), "openedAt": e.opened_at}
-                for e in entries
+                for e in self._read()
             ]
-            atomic_write_text(self.path, json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
+            # read-only or full data directory: remembered in memory only
+            with suppress(OSError):
+                atomic_write_text(self.path, json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
         return id_
 
     def recent(self) -> list[Entry]:
@@ -377,7 +384,9 @@ class BeatsCache:
         if cached is not None:
             return cached
         result = self.detect(audio)
-        atomic_write_text(entry, json.dumps(asdict(result)))
+        # a cache that cannot be written only means detecting again next time
+        with suppress(OSError):
+            atomic_write_text(entry, json.dumps(asdict(result)))
         return result
 
 
