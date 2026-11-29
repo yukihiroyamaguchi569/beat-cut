@@ -38,7 +38,11 @@ def resolve_inside(root: Path, relative: str) -> Path | None:
 
 
 def resolve_file(root: Path, relative: str, extensions: frozenset[str]) -> Path | None:
-    """A regular file inside `root` with one of `extensions`, or None."""
+    """A regular file inside `root` with one of `extensions`, or None. Both the name as
+    given and the resolved target must have the extension, so a symlink cannot disguise
+    one kind of file as another."""
+    if Path(relative).suffix.lower() not in extensions:
+        return None
     target = resolve_inside(root, relative)
     if target is None or target.suffix.lower() not in extensions or not target.is_file():
         return None

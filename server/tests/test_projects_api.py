@@ -486,3 +486,20 @@ def test_put_loses_to_an_edit_made_after_the_first_version_check(
     assert response.status_code == 409
     assert (folder / SCRIPT_NAME).read_text() == external
     assert [p.name for p in folder.iterdir() if p.name.startswith(".")] == []
+
+
+# --- extensions through symlinks ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("alias", "target"), [("alias.txt", "photo.png"), ("alias.png", "notes.txt")]
+)
+def test_aliases_with_a_mismatched_extension_are_neither_listed_nor_served(
+    client: TestClient, folder: Path, alias: str, target: str
+) -> None:
+    (folder / "panels" / target).write_bytes(b"data")
+    (folder / "panels" / alias).symlink_to(folder / "panels" / target)
+    id_ = create(client, folder)
+
+    assert alias not in current(client, id_)["images"]
+    assert client.get(f"/api/projects/{id_}/images/{alias}", headers=HEADERS).status_code == 404
