@@ -293,6 +293,9 @@ def _read_cuts(raw: object, reader: _CutReader) -> tuple[Cut, ...]:
 
 
 def _read_spare(raw: object, names: frozenset[str], errors: list[str]) -> tuple[str, ...]:
+    """Images queued after the cuts' images, in display order. On purpose, an image may
+    appear here more than once and may also be used by a cut: the same image can be
+    queued again. Only existence is checked."""
     if raw is None:
         return ()
     if not isinstance(raw, list):

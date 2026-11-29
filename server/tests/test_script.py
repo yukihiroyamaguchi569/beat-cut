@@ -379,3 +379,8 @@ def test_validate_does_not_change_its_input() -> None:
     before = copy.deepcopy(data)
     validate(data, BEATS, IMAGES)
     assert data == before
+
+
+def test_spare_may_repeat_images_that_cuts_already_use() -> None:
+    data = with_changes(spare=["01.png", "07.png", "01.png"])
+    assert validate(data, BEATS, IMAGES).spare == ("01.png", "07.png", "01.png")
