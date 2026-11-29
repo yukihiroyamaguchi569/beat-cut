@@ -776,3 +776,23 @@ def test_huge_integer_in_the_cache_means_detect_again(tmp_path: Path, field: str
 
     assert cache.get(audio) == RESULT
     assert len(detector.calls) == 2
+
+
+def test_listing_skips_names_that_cannot_be_utf8_encoded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Linux decodes undecodable file name bytes to lone surrogates; macOS cannot make one.
+    root = tmp_path.resolve()
+    (root / "ok.png").write_bytes(b"x")
+    (root / "sub").mkdir()
+    (root / "sub" / "1.png").write_bytes(b"x")
+    real_iterdir = Path.iterdir
+
+    def with_bad_names(path: Path) -> Iterator[Path]:
+        yield from real_iterdir(path)
+        yield path / "\udcff.png"
+        yield path / "\udcffdir"
+
+    monkeypatch.setattr(Path, "iterdir", with_bad_names)
+    assert list_images(root, root) == ["ok.png"]
+    assert list_image_dirs(root) == [".", "sub"]

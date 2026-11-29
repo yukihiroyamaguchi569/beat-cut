@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Literal, cast, get_args
 
 from .beats import BeatResult
+from .safe_text import KEY, UNENCODABLE_MESSAGE, is_encodable, unencodable_message
 
 SCRIPT_NAME = "beat-cut.json"
 SCRIPT_VERSION = 1
@@ -110,6 +111,8 @@ def at_of(index: int, origin: int) -> str:
 def _reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
+        if not is_encodable(key):
+            raise ScriptError([UNENCODABLE_MESSAGE.format(place=KEY)])
         if key in result:
             raise ScriptError([f'キー "{key}" が 2 回書かれています'])
         result[key] = value
@@ -176,6 +179,10 @@ def _check_keys(data: dict[str, object], errors: list[str]) -> None:
 def read_header(data: object) -> Header:
     """Check the top level and the material paths, before the beats are known."""
     obj = _as_object(data)
+    # first, so that no later message repeats a string that cannot be shown
+    unencodable = unencodable_message(obj)
+    if unencodable is not None:
+        raise ScriptError([unencodable])
     errors: list[str] = []
     _check_keys(obj, errors)
     version = obj.get("version")

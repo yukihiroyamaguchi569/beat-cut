@@ -4,6 +4,7 @@ import json
 import pytest
 
 from beat_cut_server.beats import BeatResult
+from beat_cut_server.safe_text import first_unencodable
 from beat_cut_server.script import (
     Cut,
     Script,
@@ -411,3 +412,60 @@ def test_huge_integer_bar_one_at_is_an_invalid_bar_one_at(value: int) -> None:
 )
 def test_finite_float(value: object, expected: float | None) -> None:
     assert finite_float(value) == expected
+
+
+# --- strings that cannot be UTF-8 encoded -------------------------------------------------
+
+LONE = "\ud800"
+
+
+def assert_encodable(text: str) -> None:
+    text.encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("changes", "place"),
+    [
+        ({"audio": LONE}, "audio"),
+        ({"images": f"pan{LONE}els"}, "images"),
+        ({"cuts": [{"at": "1:1", "image": f"{LONE}.png"}]}, "cuts[0].image"),
+        ({"spare": ["07.png", f"x{LONE}.png"]}, "spare[1]"),
+        ({"cuts": [{"at": "1:1", LONE: "x"}]}, "cuts[0] のキー"),
+        ({LONE: 1}, "キー"),
+    ],
+)
+def test_unencodable_strings_are_named_without_repeating_them(
+    changes: dict[str, object], place: str
+) -> None:
+    message = errors_of(with_changes(**changes))
+
+    assert message == f"{place} に使えない文字が含まれています"
+    assert_encodable(message)
+
+
+def test_unencodable_text_on_disk_is_rejected_by_the_parser() -> None:
+    data = load_json('{"audio": "\\ud800"}')
+    with pytest.raises(ScriptError) as info:
+        read_header(data)
+    assert str(info.value) == "audio に使えない文字が含まれています"
+
+
+def test_duplicate_unencodable_key_message_is_encodable() -> None:
+    with pytest.raises(ScriptError) as info:
+        load_json('{"\\ud800": 1, "\\ud800": 2}')
+    assert_encodable(str(info.value))
+
+
+@pytest.mark.parametrize(
+    ("value", "place"),
+    [
+        ("ok", None),
+        ({"a": [1, "ok", {"b": None}]}, None),
+        (LONE, "（全体）"),
+        ({"a": [1, {"b": LONE}]}, "a[1].b"),
+        ([LONE], "[0]"),
+        ({LONE: 1}, "キー"),
+    ],
+)
+def test_first_unencodable(value: object, place: str | None) -> None:
+    assert first_unencodable(value) == place

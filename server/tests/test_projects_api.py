@@ -781,3 +781,65 @@ def test_huge_integer_in_the_cache_is_detected_again_over_http(
     assert response.status_code == 200
     assert response.json()["beats"]["tempo"] == 120.0
     assert len(detector.calls) == 2
+
+
+# --- strings that cannot be UTF-8 encoded -------------------------------------------------
+
+
+def test_unencodable_script_on_disk_is_a_script_error(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    text = (folder / SCRIPT_NAME).read_text().replace('"song.mp3"', '"\\ud800"')
+    (folder / SCRIPT_NAME).write_text(text)
+
+    response = client.get(f"/api/projects/{id_}", headers=HEADERS)
+
+    assert response.status_code == 200
+    assert response.json()["scriptError"] == "audio に使えない文字が含まれています"
+    assert client.get(f"/api/projects/{id_}/version", headers=HEADERS).status_code == 200
+
+
+def test_unencodable_put_is_400_and_leaves_the_file(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    before = (folder / SCRIPT_NAME).read_text()
+    body = json.dumps(
+        {"script": {**detail["script"], "audio": "AUDIO"}, "baseVersion": detail["version"]}
+    )
+
+    response = client.put(
+        f"/api/projects/{id_}/script", content=body.replace("AUDIO", "\\ud800"), headers=HEADERS
+    )
+
+    assert response.status_code == 400
+    assert "使えない文字" in response.json()["detail"]
+    assert (folder / SCRIPT_NAME).read_text() == before
+
+
+@pytest.mark.parametrize("endpoint", ["/api/projects/open", "/api/projects"])
+def test_unencodable_paths_are_400(
+    client: TestClient, folder: Path, data_dir: Path, endpoint: str
+) -> None:
+    body = '{"path": "/tmp/\\ud800", "audio": "song.mp3", "images": "panels"}'
+
+    response = client.post(endpoint, content=body, headers=HEADERS)
+
+    assert response.status_code == 400
+    assert "使えない文字" in response.json()["detail"]
+    assert not data_dir.exists()
+
+
+def test_unencodable_registry_entry_is_skipped(
+    client: TestClient, folder: Path, data_dir: Path
+) -> None:
+    id_ = create(client, folder)
+    registry = data_dir / "projects.json"
+    good = json.loads(registry.read_text())
+    bad = (
+        '{"id": "0123456789abcdef", "scriptPath": "/tmp/\\ud800/beat-cut.json", "openedAt": "9999"}'
+    )
+    registry.write_text("[" + bad + ", " + json.dumps(good[0]) + "]")
+
+    response = client.get("/api/projects", headers=HEADERS)
+
+    assert response.status_code == 200
+    assert [p["id"] for p in response.json()] == [id_]

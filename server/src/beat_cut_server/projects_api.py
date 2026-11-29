@@ -18,6 +18,7 @@ from .projects import (
     Projects,
     WriteFailed,
 )
+from .safe_text import unencodable_message
 
 MAX_JSON_BYTES = 1024 * 1024
 TOO_LARGE_MESSAGE = "リクエストが大きすぎます"
@@ -89,6 +90,9 @@ async def _read_json_body(request: Request) -> dict[str, object]:
         raise HTTPException(400, "リクエストが JSON として読めません") from error
     if not isinstance(data, dict):
         raise HTTPException(400, "リクエストは JSON のオブジェクトにしてください")
+    unencodable = unencodable_message(data)
+    if unencodable is not None:
+        raise HTTPException(400, unencodable)
     return data
 
 

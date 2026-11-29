@@ -30,6 +30,7 @@ from .materials import (
     resolve_dir,
     resolve_file,
 )
+from .safe_text import first_unencodable
 from .script import (
     SCRIPT_NAME,
     Header,
@@ -285,6 +286,8 @@ def _parse_entry(raw: object) -> Entry | None:
     if not isinstance(raw, dict):
         return None
     item = cast(dict[str, object], raw)
+    if first_unencodable(item) is not None:
+        return None
     values = (item.get("id"), item.get("scriptPath"), item.get("openedAt"))
     if not all(isinstance(value, str) for value in values):
         return None
@@ -343,7 +346,7 @@ class Registry:
 
 def parse_beat_result(raw: object) -> BeatResult | None:
     """A cached result, or None when it is malformed."""
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or first_unencodable(raw) is not None:
         return None
     item = cast(dict[str, object], raw)
     raw_beats = item.get("beats")

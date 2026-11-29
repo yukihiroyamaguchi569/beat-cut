@@ -5,6 +5,8 @@ import re
 import stat
 from pathlib import Path
 
+from .safe_text import is_encodable
+
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".bmp"})
 AUDIO_EXTENSIONS = frozenset({".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"})
 CURRENT_DIR = "."
@@ -65,6 +67,7 @@ def _list_files(directory: Path, root: Path, extensions: frozenset[str]) -> list
         entry.name
         for entry in directory.iterdir()
         if not entry.name.startswith(".")
+        and is_encodable(entry.name)
         and resolve_file(root, str(entry.relative_to(root)), extensions) is not None
     ]
     return sorted(names, key=name_sort_key)
@@ -85,7 +88,9 @@ def list_image_dirs(folder: Path) -> list[str]:
         (
             entry.name
             for entry in folder.iterdir()
-            if not entry.name.startswith(".") and resolve_dir(folder, entry.name) is not None
+            if not entry.name.startswith(".")
+            and is_encodable(entry.name)
+            and resolve_dir(folder, entry.name) is not None
         ),
         key=name_sort_key,
     )
