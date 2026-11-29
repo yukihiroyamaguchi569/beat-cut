@@ -1,0 +1,392 @@
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from beat_cut_server.app import DEFAULT_ALLOWED_ORIGINS, create_app
+from beat_cut_server.projects_api import MAX_JSON_BYTES
+from beat_cut_server.script import SCRIPT_NAME
+
+from .test_projects import RESULT, FakeClock, FakeDetector, make_folder
+
+HEADERS = {"Origin": "http://localhost:5173"}
+
+
+@pytest.fixture
+def detector() -> FakeDetector:
+    return FakeDetector()
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    return tmp_path / "data"
+
+
+@pytest.fixture
+def client(detector: FakeDetector, data_dir: Path) -> TestClient:
+    app = create_app(
+        detect=detector,
+        allowed_origins=DEFAULT_ALLOWED_ORIGINS,
+        data_dir=data_dir,
+        clock=FakeClock(),
+    )
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    return make_folder(tmp_path)
+
+
+def create(client: TestClient, folder: Path) -> str:
+    response = client.post(
+        "/api/projects",
+        json={"path": str(folder), "audio": "song.mp3", "images": "panels"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
+
+
+def put_script(client: TestClient, id_: str, script: object, base: object):
+    return client.put(
+        f"/api/projects/{id_}/script",
+        json={"script": script, "baseVersion": base},
+        headers=HEADERS,
+    )
+
+
+# --- open and create ------------------------------------------------------------
+
+
+def test_open_without_script_returns_candidates(
+    client: TestClient, folder: Path, data_dir: Path
+) -> None:
+    response = client.post("/api/projects/open", json={"path": str(folder)}, headers=HEADERS)
+
+    assert response.status_code == 200
+    assert response.json() == {"candidates": {"audio": ["song.mp3"], "imageDirs": ["panels"]}}
+    assert not (folder / SCRIPT_NAME).exists()
+    assert not data_dir.exists()
+
+
+def test_open_with_script_registers_it(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+
+    response = client.post("/api/projects/open", json={"path": str(folder)}, headers=HEADERS)
+
+    assert response.json() == {"id": id_}
+    listed = client.get("/api/projects", headers=HEADERS).json()
+    assert [(p["id"], p["name"], p["path"]) for p in listed] == [(id_, "work", str(folder))]
+
+
+@pytest.mark.parametrize("body", [{}, {"path": "relative"}, {"path": "/no/such/dir"}, {"path": 1}])
+def test_open_rejects_bad_paths(client: TestClient, body: dict[str, object]) -> None:
+    response = client.post("/api/projects/open", json=body, headers=HEADERS)
+
+    assert response.status_code == 400
+    assert "path" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("content", [b"not json", b"[1]", b'"x"'])
+def test_non_object_body_is_400(client: TestClient, content: bytes) -> None:
+    response = client.post("/api/projects/open", content=content, headers=HEADERS)
+    assert response.status_code == 400
+
+
+def test_oversized_body_is_413(client: TestClient) -> None:
+    big = json.dumps({"path": "x" * MAX_JSON_BYTES})
+    response = client.post("/api/projects/open", content=big, headers=HEADERS)
+    assert response.status_code == 413
+
+
+def test_create_writes_the_script_and_detects_once(
+    client: TestClient, folder: Path, detector: FakeDetector
+) -> None:
+    id_ = create(client, folder)
+
+    text = (folder / SCRIPT_NAME).read_text()
+    assert '    { "at": "1:1", "image": "01.png" },\n' in text
+    assert client.get(f"/api/projects/{id_}", headers=HEADERS).status_code == 200
+    assert len(detector.calls) == 1  # the detail read the cache
+
+
+def test_create_over_an_existing_script_is_409(client: TestClient, folder: Path) -> None:
+    (folder / SCRIPT_NAME).write_text("mine")
+
+    response = client.post(
+        "/api/projects",
+        json={"path": str(folder), "audio": "song.mp3", "images": "panels"},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 409
+    assert (folder / SCRIPT_NAME).read_text() == "mine"
+
+
+def test_create_with_audio_outside_is_400(client: TestClient, folder: Path) -> None:
+    response = client.post(
+        "/api/projects",
+        json={"path": str(folder), "audio": "../song.mp3", "images": "panels"},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 400
+    assert not (folder / SCRIPT_NAME).exists()
+
+
+# --- reading ----------------------------------------------------------------------
+
+
+def test_detail_returns_everything(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+
+    body = client.get(f"/api/projects/{id_}", headers=HEADERS).json()
+
+    assert body["id"] == id_
+    assert (body["name"], body["path"]) == ("work", str(folder))
+    assert body["audioName"] == "song.mp3"
+    assert body["images"] == ["01.png", "02.png", "10.png"]
+    assert body["beats"] == {"beats": RESULT.beats, "tempo": 120.0, "duration": 6.0}
+    assert body["script"]["cuts"][0] == {"at": "1:1", "image": "01.png"}
+    assert body["scriptError"] is None
+    assert (
+        body["version"]
+        == client.get(f"/api/projects/{id_}/version", headers=HEADERS).json()["version"]
+    )
+
+
+def test_invalid_script_on_disk_is_200_with_script_error(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    (folder / SCRIPT_NAME).write_text('{\n  "version": 1,\n  oops\n}')
+
+    response = client.get(f"/api/projects/{id_}", headers=HEADERS)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["script"] is None
+    assert "3 行 3 列目" in body["scriptError"]
+    assert body["images"] == []
+
+
+def test_detail_reports_invalid_cut_positions(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    text = (folder / SCRIPT_NAME).read_text().replace('"2:1"', '"2:5"')
+    (folder / SCRIPT_NAME).write_text(text)
+
+    body = client.get(f"/api/projects/{id_}", headers=HEADERS).json()
+
+    assert body["scriptError"] == 'cuts[1].at: "2:5" の拍は 1〜4 です'
+    assert body["beats"] is not None
+    assert body["images"] == ["01.png", "02.png", "10.png"]
+
+
+def test_opening_moves_a_project_to_the_top(client: TestClient, tmp_path: Path) -> None:
+    first = make_folder(tmp_path / "one")
+    second = make_folder(tmp_path / "two")
+    first_id = create(client, first)
+    second_id = create(client, second)
+
+    client.get(f"/api/projects/{first_id}", headers=HEADERS)
+
+    listed = client.get("/api/projects", headers=HEADERS).json()
+    assert [p["id"] for p in listed] == [first_id, second_id]
+    assert listed[0]["openedAt"] > listed[1]["openedAt"]
+
+
+def test_deleted_script_drops_the_project(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    (folder / SCRIPT_NAME).unlink()
+
+    assert client.get("/api/projects", headers=HEADERS).json() == []
+    assert client.get(f"/api/projects/{id_}", headers=HEADERS).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["", "/version", "/audio", "/images/01.png"],
+)
+def test_unknown_id_is_404(client: TestClient, path: str) -> None:
+    assert client.get(f"/api/projects/0123456789abcdef{path}", headers=HEADERS).status_code == 404
+
+
+def test_unknown_id_put_is_404(client: TestClient) -> None:
+    assert put_script(client, "0123456789abcdef", {}, "x").status_code == 404
+
+
+# --- files ---------------------------------------------------------------------------
+
+
+def test_audio_and_images_are_served_without_caching(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+
+    audio = client.get(f"/api/projects/{id_}/audio", headers=HEADERS)
+    image = client.get(f"/api/projects/{id_}/images/02.png", headers=HEADERS)
+
+    assert (audio.status_code, audio.content) == (200, b"audio")
+    assert audio.headers["cache-control"] == "no-cache"
+    assert (image.status_code, image.content) == (200, b"img")
+    assert image.headers["content-type"] == "image/png"
+    assert image.headers["cache-control"] == "no-cache"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "..%2Fsong.mp3",
+        "..%2F..%2Fsecret.png",
+        "%2Fetc%2Fpasswd",
+        "notes.txt",
+        "missing.png",
+        ".hidden.png",
+    ],
+)
+def test_image_endpoint_refuses_anything_else(
+    client: TestClient, folder: Path, tmp_path: Path, name: str
+) -> None:
+    (tmp_path / "secret.png").write_bytes(b"secret")
+    (folder / "panels" / "notes.txt").write_text("x")
+    (folder / "panels" / ".hidden.png").write_bytes(b"x")
+    id_ = create(client, folder)
+
+    response = client.get(f"/api/projects/{id_}/images/{name}", headers=HEADERS)
+
+    assert response.status_code == 404
+    assert b"secret" not in response.content
+
+
+def test_audio_endpoint_refuses_audio_outside(
+    client: TestClient, folder: Path, tmp_path: Path
+) -> None:
+    id_ = create(client, folder)
+    (tmp_path / "outside.mp3").write_bytes(b"secret")
+    text = (folder / SCRIPT_NAME).read_text().replace('"song.mp3"', '"../outside.mp3"')
+    (folder / SCRIPT_NAME).write_text(text)
+
+    response = client.get(f"/api/projects/{id_}/audio", headers=HEADERS)
+
+    assert response.status_code == 404
+    assert b"secret" not in response.content
+
+
+# --- saving ----------------------------------------------------------------------------
+
+
+def current(client: TestClient, id_: str) -> dict[str, object]:
+    return client.get(f"/api/projects/{id_}", headers=HEADERS).json()
+
+
+def test_put_writes_the_file_and_returns_the_new_version(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    script = detail["script"]
+    script["cuts"] = [{"at": "1:1", "image": "10.png"}, {"at": "1:3"}]
+    script["spare"] = []
+
+    response = put_script(client, id_, script, detail["version"])
+
+    assert response.status_code == 200
+    text = (folder / SCRIPT_NAME).read_text()
+    assert '    { "at": "1:1", "image": "10.png" },\n    { "at": "1:3" }\n' in text
+    assert response.json()["version"] == current(client, id_)["version"]
+    assert response.json()["version"] != detail["version"]
+
+
+def test_put_with_a_stale_version_is_409_and_leaves_the_file(
+    client: TestClient, folder: Path
+) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    edited_by_hand = (folder / SCRIPT_NAME).read_text() + "\n"
+    (folder / SCRIPT_NAME).write_text(edited_by_hand)
+
+    response = put_script(client, id_, detail["script"], detail["version"])
+
+    assert response.status_code == 409
+    assert (folder / SCRIPT_NAME).read_text() == edited_by_hand
+
+
+def test_put_after_an_image_is_added_is_409(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    (folder / "panels" / "11.png").write_bytes(b"x")
+
+    assert put_script(client, id_, detail["script"], detail["version"]).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"cuts": [{"at": "2:5", "image": "01.png"}]}, 'cuts[0].at: "2:5" の拍は 1〜4 です'),
+        ({"audio": "/etc/passwd"}, "絶対パス"),
+        ({"images": "../"}, "images"),
+        ({"extra": 1}, '"extra" は台本に書けないキーです'),
+    ],
+)
+def test_put_with_an_invalid_script_is_400_and_leaves_the_file(
+    client: TestClient, folder: Path, change: dict[str, object], expected: str
+) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    before = (folder / SCRIPT_NAME).read_text()
+
+    response = put_script(client, id_, {**detail["script"], **change}, detail["version"])
+
+    assert response.status_code == 400
+    assert expected in response.json()["detail"]
+    assert (folder / SCRIPT_NAME).read_text() == before
+
+
+@pytest.mark.parametrize("script", [None, [], "text"])
+def test_put_with_a_non_object_script_is_400(
+    client: TestClient, folder: Path, script: object
+) -> None:
+    id_ = create(client, folder)
+    version = current(client, id_)["version"]
+
+    assert put_script(client, id_, script, version).status_code == 400
+
+
+def test_put_without_base_version_is_400(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    before = (folder / SCRIPT_NAME).read_text()
+
+    response = put_script(client, id_, current(client, id_)["script"], None)
+
+    assert response.status_code == 400
+    assert (folder / SCRIPT_NAME).read_text() == before
+
+
+# --- Origin -------------------------------------------------------------------------------
+
+
+def test_wrong_origin_writes_and_registers_nothing(
+    client: TestClient, folder: Path, data_dir: Path, detector: FakeDetector
+) -> None:
+    bad = {"Origin": "http://evil.example"}
+    body = {"path": str(folder), "audio": "song.mp3", "images": "panels"}
+
+    assert client.post("/api/projects", json=body, headers=bad).status_code == 403
+    assert client.post("/api/projects/open", json=body, headers=bad).status_code == 403
+    assert client.get("/api/projects").status_code == 403
+    assert not (folder / SCRIPT_NAME).exists()
+    assert not data_dir.exists()
+    assert detector.calls == []
+
+
+def test_wrong_origin_cannot_put_or_read_files(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    before = (folder / SCRIPT_NAME).read_text()
+    bad = {"Origin": "http://evil.example"}
+
+    response = client.put(
+        f"/api/projects/{id_}/script",
+        json={"script": {**detail["script"], "cuts": []}, "baseVersion": detail["version"]},
+        headers=bad,
+    )
+
+    assert response.status_code == 403
+    assert (folder / SCRIPT_NAME).read_text() == before
+    assert client.get(f"/api/projects/{id_}/audio", headers=bad).status_code == 403
