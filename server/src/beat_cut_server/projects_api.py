@@ -31,6 +31,8 @@ class DescriptorResponse(Response):
 
     Sends at most `size` bytes (the declared Content-Length). A file that shrinks while it
     is sent ends the response early and the client sees a short download.
+    No Range support on purpose: the web client downloads the whole file and plays it
+    from a blob URL.
     """
 
     def __init__(self, fd: int, size: int, media_type: str) -> None:
