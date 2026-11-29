@@ -1,5 +1,6 @@
 import json
 import os
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from beat_cut_server.projects import (
     Registry,
     atomic_write_text,
     default_data_dir,
-    exclusive_write_text,
+    exclusive_write_at,
     parse_beat_result,
     project_id,
 )
@@ -438,32 +439,71 @@ def test_create_never_replaces_a_script_that_appears_after_the_check(
     assert sorted(p.name for p in folder.iterdir()) == [SCRIPT_NAME, "panels", "song.mp3"]
 
 
-def test_exclusive_write_removes_a_partial_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.fixture
+def dir_fd(tmp_path: Path) -> Iterator[int]:
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    yield fd
+    os.close(fd)
+
+
+def test_exclusive_write_publishes_only_a_complete_file(
+    tmp_path: Path, dir_fd: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = tmp_path / SCRIPT_NAME
     real_write = os.write
+    seen_while_writing: list[bool] = []
 
     def write_then_fail(fd: int, data: bytes) -> int:
-        real_write(fd, data[:3])
+        seen_while_writing.append(target.exists())
+        real_write(fd, bytes(data[:3]))
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "write", write_then_fail)
     with pytest.raises(OSError, match="disk full"):
-        exclusive_write_text(target, "hello world")
+        exclusive_write_at(dir_fd, SCRIPT_NAME, "hello world")
     monkeypatch.undo()
-    assert not target.exists()
+
+    assert seen_while_writing == [False]
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_exclusive_write_refuses_an_existing_file(tmp_path: Path) -> None:
+def test_exclusive_write_creates_the_file(tmp_path: Path, dir_fd: int) -> None:
+    exclusive_write_at(dir_fd, SCRIPT_NAME, "new")
+
+    assert (tmp_path / SCRIPT_NAME).read_text() == "new"
+    assert [p.name for p in tmp_path.iterdir()] == [SCRIPT_NAME]
+
+
+def test_exclusive_write_refuses_an_existing_file(tmp_path: Path, dir_fd: int) -> None:
     target = tmp_path / SCRIPT_NAME
     target.write_text("old")
 
     with pytest.raises(FileExistsError):
-        exclusive_write_text(target, "new")
+        exclusive_write_at(dir_fd, SCRIPT_NAME, "new")
     assert target.read_text() == "old"
-    exclusive_write_text(tmp_path / "fresh.json", "new")
-    assert (tmp_path / "fresh.json").read_text() == "new"
+    assert [p.name for p in tmp_path.iterdir()] == [SCRIPT_NAME]
+
+
+@pytest.mark.parametrize("then_fail", [False, True])
+def test_a_file_that_appears_during_the_write_is_neither_replaced_nor_deleted(
+    tmp_path: Path, dir_fd: int, monkeypatch: pytest.MonkeyPatch, then_fail: bool
+) -> None:
+    target = tmp_path / SCRIPT_NAME
+    real_write = os.write
+
+    def someone_else_saves(fd: int, data: bytes) -> int:
+        target.write_text("theirs")
+        if then_fail:
+            raise OSError("disk full")
+        return real_write(fd, data)
+
+    monkeypatch.setattr(os, "write", someone_else_saves)
+    with pytest.raises(OSError):  # FileExistsError is an OSError too
+        exclusive_write_at(dir_fd, SCRIPT_NAME, "ours")
+    monkeypatch.undo()
+
+    assert target.read_text() == "theirs"
+    assert [p.name for p in tmp_path.iterdir()] == [SCRIPT_NAME]
 
 
 @pytest.mark.parametrize("error", [RuntimeError("loop"), OSError("loop"), ValueError("nul")])

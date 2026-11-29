@@ -82,6 +82,21 @@ def _write_all(fd: int, text: str) -> None:
         os.close(fd)
 
 
+def _write_temp(dir_fd: int, name: str, text: str) -> str:
+    """Write `text` to a new hidden temp file beside `name` and return the temp's name.
+    A temp file left by a failed write is removed."""
+    temp = f".{name}.{secrets.token_hex(8)}.tmp"
+    fd = os.open(
+        temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE, dir_fd=dir_fd
+    )
+    try:
+        _write_all(fd, text)
+    except BaseException:
+        _unlink_quietly(temp, dir_fd)
+        raise
+    return temp
+
+
 def atomic_write_at(
     dir_fd: int, name: str, text: str, before_replace: Callable[[], None] | None = None
 ) -> None:
@@ -89,12 +104,8 @@ def atomic_write_at(
     never see a half-written file. Everything is relative to `dir_fd`, so the directory
     cannot be swapped for a link midway. `before_replace` runs once the temp file is
     complete and may raise to abandon the write."""
-    temp = f".{name}.{secrets.token_hex(8)}.tmp"
-    fd = os.open(
-        temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE, dir_fd=dir_fd
-    )
+    temp = _write_temp(dir_fd, name, text)
     try:
-        _write_all(fd, text)
         if before_replace is not None:
             before_replace()
         os.replace(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
@@ -118,20 +129,18 @@ def atomic_write_text(path: Path, text: str) -> None:
         os.close(dir_fd)
 
 
-def exclusive_write_text(path: Path, text: str) -> None:
-    """Create `path` with `text`, never replacing anything already there (raises
-    FileExistsError, also for a symlink). A partly written file is removed on failure."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE)
+def exclusive_write_at(dir_fd: int, name: str, text: str) -> None:
+    """Create `name` in the directory `dir_fd` with `text`, never replacing anything there.
+
+    The full text goes to a temp file first and is then published with os.link, which
+    fails with FileExistsError when the name exists (also as a symlink). So the name never
+    shows a partial file, and a failure only ever removes our own temp file.
+    """
+    temp = _write_temp(dir_fd, name, text)
     try:
-        try:
-            view = memoryview(text.encode("utf-8"))
-            while view:
-                view = view[os.write(fd, view) :]
-        finally:
-            os.close(fd)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
+        os.link(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    finally:
+        _unlink_quietly(temp, dir_fd)
 
 
 def _read_json_file(path: Path) -> object:
@@ -410,7 +419,8 @@ class Projects:
             raise InvalidRequest(str(error)) from error
         text = serialize(build_initial(audio, images, beats, names))
         try:
-            exclusive_write_text(script_path, text)
+            with folder_descriptor(folder) as dir_fd:
+                exclusive_write_at(dir_fd, SCRIPT_NAME, text)
         except FileExistsError as error:
             raise exists from error
         return self.registry.touch(script_path)
