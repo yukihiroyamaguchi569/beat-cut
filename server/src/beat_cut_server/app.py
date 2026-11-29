@@ -1,4 +1,5 @@
-"""HTTP layer: Origin check, upload handling, and the /api/beats and /api/export endpoints."""
+"""HTTP layer: Origin check, upload handling, and the /api/beats, /api/export and
+/api/projects endpoints."""
 
 import os
 import shutil
@@ -24,6 +25,8 @@ from .export import (
     parse_plan,
     run_ffmpeg,
 )
+from .projects import Clock, Projects, default_data_dir, utc_now
+from .projects_api import add_project_routes
 
 DEFAULT_ALLOWED_ORIGINS = frozenset({"http://localhost:5173", "http://127.0.0.1:5173"})
 DEFAULT_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
@@ -149,6 +152,8 @@ def create_app(  # noqa: PLR0913 -- each argument is an injectable boundary or l
     run_export: Runner = run_ffmpeg,
     max_export_bytes: int = DEFAULT_MAX_EXPORT_BYTES,
     export_timeout: float = DEFAULT_EXPORT_TIMEOUT_SECONDS,
+    data_dir: Path | None = None,
+    clock: Clock = utc_now,
 ) -> FastAPI:
     origins = (
         allowed_origins
@@ -208,4 +213,5 @@ def create_app(  # noqa: PLR0913 -- each argument is an injectable boundary or l
             output_path, work_dir, media_type="video/mp4", filename=EXPORT_FILENAME
         )
 
+    add_project_routes(app, Projects(data_dir or default_data_dir(), detect, clock))
     return app
