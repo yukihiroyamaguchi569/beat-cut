@@ -216,29 +216,6 @@ button:disabled {
   margin-top: 12px;
 }
 
-table {
-  border-collapse: collapse;
-  width: 100%;
-}
-
-th,
-td {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-}
-
-th {
-  color: var(--muted);
-  font-weight: normal;
-  font-size: 0.85rem;
-}
-
-.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
 .thumb {
   display: block;
   width: 64px;
@@ -285,23 +262,123 @@ th {
   font-variant-numeric: tabular-nums;
 }
 
-.cuts-scroll {
+.sequence-scroll {
   max-height: 45vh;
   overflow-y: auto;
+  /* Room for the drop line and the active outline at the edges. */
+  padding: 4px;
 }
 
-.cuts thead th {
-  position: sticky;
-  top: 0;
-  background: var(--panel);
+.sequence-list,
+.removed-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.cuts tbody tr {
-  cursor: pointer;
+.sequence-item {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px;
+  cursor: grab;
 }
 
-.cuts tbody tr.active {
+.sequence-item.active {
+  border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 25%, transparent);
+  outline: 2px solid var(--accent);
+}
+
+.sequence-item.unused .sequence-pick {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sequence-item.dragging {
+  opacity: 0.5;
+}
+
+/* The line where the dragged image will go, in the middle of the gap. */
+.sequence-item.drop-before::before,
+.sequence-item.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--select);
+}
+
+.sequence-item.drop-before::before {
+  left: -7px;
+}
+
+.sequence-item.drop-after::after {
+  right: -7px;
+}
+
+.sequence-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 0.8rem;
+}
+
+.sequence-pick .thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+.sequence-number {
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+.sequence-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.sequence-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.sequence-actions button {
+  padding: 0 8px;
+  font-size: 0.85rem;
+}
+
+.removed {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.removed h3 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.removed-list .sequence-pick {
+  opacity: 0.7;
 }
 
 .panel-head {

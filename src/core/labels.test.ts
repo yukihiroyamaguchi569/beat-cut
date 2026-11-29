@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cutBeats, formatClock, materialSummary, nowLabel } from './labels'
+import { formatClock, materialSummary, nowLabel } from './labels'
 
 describe('formatClock', () => {
   it('shows minutes and seconds to a tenth', () => {
@@ -40,36 +40,5 @@ describe('materialSummary', () => {
     expect(
       materialSummary({ audioName: 'どやドヤ.mp3', imageCount: 31, tempo: 75.9, beatCount: 52 }),
     ).toBe('どやドヤ.mp3 ・ 画像 31 枚 ・ 76 BPM ・ 拍 52 個')
-  })
-})
-
-describe('cutBeats', () => {
-  const cuts = (indices: number[]) => indices.map((imageIndex) => ({ imageIndex }))
-
-  it('starts each cut on its switch and lasts until the next one', () => {
-    expect(cutBeats(cuts([0, 1, 2]), [1, 3, 7], 10, 12)).toEqual([
-      { start: 1, length: 2 },
-      { start: 3, length: 4 },
-      { start: 7, length: 5 },
-    ])
-  })
-
-  it('runs the last image to the end of the beats past unused switches', () => {
-    expect(cutBeats(cuts([0, 1]), [0, 4, 8, 10], 2, 16)).toEqual([
-      { start: 0, length: 4 },
-      { start: 4, length: 12 },
-    ])
-  })
-
-  it('matches cuts by image index, not by row, when a cut was dropped', () => {
-    // Image 1 rounded to 0 frames and is not in the table.
-    expect(cutBeats(cuts([0, 2]), [0, 5, 6], 3, 10)).toEqual([
-      { start: 0, length: 5 },
-      { start: 6, length: 4 },
-    ])
-  })
-
-  it('returns nothing for no cuts', () => {
-    expect(cutBeats([], [0, 4], 2, 8)).toEqual([])
   })
 })
