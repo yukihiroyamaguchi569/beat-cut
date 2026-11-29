@@ -22,6 +22,7 @@ from .materials import (
     list_audio,
     list_image_dirs,
     list_images,
+    open_regular,
     resolve_dir,
     resolve_file,
 )
@@ -91,6 +92,23 @@ def _read_json_file(path: Path) -> object:
         return None
 
 
+def is_script_file(path: Path) -> bool:
+    """A regular file that is not a symlink, in a folder given by its resolved path."""
+    try:
+        return not path.is_symlink() and path.is_file() and path.parent.resolve() == path.parent
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def read_script_bytes(path: Path) -> bytes:
+    """The script's bytes, read without following a symlink. Raises ProjectNotFound."""
+    fd = open_regular(path)
+    if fd is None:
+        raise ProjectNotFound(path)
+    with os.fdopen(fd, "rb") as file:
+        return file.read()
+
+
 # --- registry -------------------------------------------------------------------
 
 
@@ -148,7 +166,7 @@ class Registry:
 
     def recent(self) -> list[Entry]:
         """Projects whose script still exists, newest first."""
-        entries = [e for e in self._read() if e.script_path.is_file()]
+        entries = [e for e in self._read() if is_script_file(e.script_path)]
         return sorted(entries, key=lambda e: e.opened_at, reverse=True)
 
     def find(self, id_: str) -> Path | None:
@@ -280,12 +298,17 @@ class Projects:
             raise ScriptError([f"audio: {error}"]) from error
 
     def _version(self, script_path: Path) -> str:
-        raw = script_path.read_bytes()
+        raw = read_script_bytes(script_path)
         return compute_version(raw, _image_names(script_path.parent, raw))
 
     def open(self, path: object) -> dict[str, object]:
         folder = _folder_of(path)
         script_path = folder / SCRIPT_NAME
+        if script_path.is_symlink() or (script_path.exists() and not script_path.is_file()):
+            raise InvalidRequest(
+                f"{SCRIPT_NAME} がシンボリックリンクか、ふつうのファイルではありません。"
+                "フォルダの中に実体のファイルとして置いてください"
+            )
         if script_path.is_file():
             return {"id": self.registry.touch(script_path)}
         candidates = {"audio": list_audio(folder, folder), "imageDirs": list_image_dirs(folder)}
@@ -332,7 +355,7 @@ class Projects:
         script_path = self._script_path(id_)
         self.registry.touch(script_path)
         folder = script_path.parent
-        raw = script_path.read_bytes()
+        raw = read_script_bytes(script_path)
         state: dict[str, object] = {
             "audioName": None,
             "images": [],
@@ -357,7 +380,7 @@ class Projects:
 
     def _header(self, script_path: Path) -> Header:
         try:
-            return _read_header_text(script_path.read_bytes())[1]
+            return _read_header_text(read_script_bytes(script_path))[1]
         except ScriptError as error:
             raise ProjectNotFound(script_path) from error
 

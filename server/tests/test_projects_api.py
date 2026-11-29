@@ -421,3 +421,42 @@ def test_poisoned_registry_entries_are_ignored(
         assert put_script(client, id_, {}, "x").status_code == 404
     assert other.read_text() == "keep me"
     assert script.read_text() == "keep me too"
+
+
+# --- symlinked scripts ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("target", ["outside", "inside"])
+def test_open_refuses_a_symlinked_script(
+    client: TestClient, folder: Path, tmp_path: Path, data_dir: Path, target: str
+) -> None:
+    real = (tmp_path if target == "outside" else folder) / "real.json"
+    real.write_text("{}")
+    (folder / SCRIPT_NAME).symlink_to(real)
+
+    response = client.post("/api/projects/open", json={"path": str(folder)}, headers=HEADERS)
+
+    assert response.status_code == 400
+    assert "シンボリックリンク" in response.json()["detail"]
+    assert not data_dir.exists()
+    assert real.read_text() == "{}"
+
+
+def test_script_replaced_by_a_symlink_is_neither_read_nor_written(
+    client: TestClient, folder: Path, tmp_path: Path
+) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    outside = tmp_path / "outside.json"
+    outside.write_text((folder / SCRIPT_NAME).read_text())
+    (folder / SCRIPT_NAME).unlink()
+    (folder / SCRIPT_NAME).symlink_to(outside)
+    before = outside.read_text()
+
+    assert client.get(f"/api/projects/{id_}", headers=HEADERS).status_code == 404
+    assert client.get(f"/api/projects/{id_}/version", headers=HEADERS).status_code == 404
+    assert client.get(f"/api/projects/{id_}/audio", headers=HEADERS).status_code == 404
+    assert put_script(client, id_, detail["script"], detail["version"]).status_code == 404
+    assert client.get("/api/projects", headers=HEADERS).json() == []
+    assert outside.read_text() == before
+    assert (folder / SCRIPT_NAME).is_symlink()
