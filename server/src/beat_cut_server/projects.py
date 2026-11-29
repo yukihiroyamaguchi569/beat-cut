@@ -1,0 +1,394 @@
+"""Projects: the recent-projects registry, the beats cache, and reading and writing scripts.
+
+Side effects sit behind injectable boundaries (data directory, clock, beat detector) so
+tests run against tmp_path with fakes.
+"""
+
+import hashlib
+import json
+import math
+import os
+import tempfile
+import threading
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
+
+from .beats import AudioDecodeError, BeatResult
+from .materials import (
+    AUDIO_EXTENSIONS,
+    list_audio,
+    list_image_dirs,
+    list_images,
+    resolve_dir,
+    resolve_file,
+)
+from .script import (
+    SCRIPT_NAME,
+    Header,
+    ScriptError,
+    build_initial,
+    load_json,
+    read_header,
+    serialize,
+    to_json,
+    validate,
+)
+
+Clock = Callable[[], datetime]
+Detector = Callable[[Path], BeatResult]
+ID_LENGTH = 16
+FILE_MODE = 0o644
+
+
+class ProjectNotFound(Exception):
+    """No such project, or the thing asked for is not in it."""
+
+
+class InvalidRequest(Exception):
+    """The request cannot be done as asked. The message is user-facing."""
+
+
+class Conflict(Exception):
+    """The request clashes with what is on disk. The message is user-facing."""
+
+
+def default_data_dir() -> Path:
+    raw = os.environ.get("BEAT_CUT_DATA_DIR")
+    return Path(raw) if raw else Path.home() / ".beat-cut"
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def project_id(script_path: Path) -> str:
+    return hashlib.sha256(str(script_path).encode()).hexdigest()[:ID_LENGTH]
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write via a temp file in the same directory and os.replace, so readers never see
+    a half-written file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.chmod(name, FILE_MODE)
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
+def _read_json_file(path: Path) -> object:
+    """The file's JSON, or None when it is missing or unreadable."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+# --- registry -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: str
+    script_path: Path
+    opened_at: str  # ISO 8601 in UTC
+
+
+def _parse_entry(raw: object) -> Entry | None:
+    if not isinstance(raw, dict):
+        return None
+    item = cast(dict[str, object], raw)
+    values = (item.get("id"), item.get("scriptPath"), item.get("openedAt"))
+    if not all(isinstance(value, str) for value in values):
+        return None
+    id_, path, opened_at = cast(tuple[str, str, str], values)
+    return Entry(id=id_, script_path=Path(path), opened_at=opened_at)
+
+
+class Registry:
+    """Recently opened projects in one JSON file. A missing or corrupt file reads as empty."""
+
+    def __init__(self, path: Path, clock: Clock) -> None:
+        self.path = path
+        self.clock = clock
+        self._lock = threading.Lock()
+
+    def _read(self) -> list[Entry]:
+        data = _read_json_file(self.path)
+        if not isinstance(data, list):
+            return []
+        return [entry for entry in map(_parse_entry, data) if entry is not None]
+
+    def touch(self, script_path: Path) -> str:
+        """Record that the project was opened now and return its id."""
+        id_ = project_id(script_path)
+        entry = Entry(id=id_, script_path=script_path, opened_at=self.clock().isoformat())
+        with self._lock:
+            entries = [e for e in self._read() if e.id != id_] + [entry]
+            raw = [
+                {"id": e.id, "scriptPath": str(e.script_path), "openedAt": e.opened_at}
+                for e in entries
+            ]
+            atomic_write_text(self.path, json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
+        return id_
+
+    def recent(self) -> list[Entry]:
+        """Projects whose script still exists, newest first."""
+        entries = [e for e in self._read() if e.script_path.is_file()]
+        return sorted(entries, key=lambda e: e.opened_at, reverse=True)
+
+    def find(self, id_: str) -> Path | None:
+        return next((e.script_path for e in self.recent() if e.id == id_), None)
+
+
+# --- beats cache ----------------------------------------------------------------------
+
+
+def _is_number(value: object) -> bool:
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(cast(float, value))
+    )
+
+
+def parse_beat_result(raw: object) -> BeatResult | None:
+    """A cached result, or None when it is malformed."""
+    if not isinstance(raw, dict):
+        return None
+    item = cast(dict[str, object], raw)
+    beats, tempo, duration = item.get("beats"), item.get("tempo"), item.get("duration")
+    if not isinstance(beats, list) or not all(_is_number(b) for b in beats):
+        return None
+    if not _is_number(tempo) or not _is_number(duration):
+        return None
+    return BeatResult(
+        beats=[float(b) for b in beats],
+        tempo=float(cast(float, tempo)),
+        duration=float(cast(float, duration)),
+    )
+
+
+class BeatsCache:
+    """Detected beats per audio file, keyed by its resolved path, size and mtime."""
+
+    def __init__(self, directory: Path, detect: Detector) -> None:
+        self.directory = directory
+        self.detect = detect
+
+    def _entry_path(self, audio: Path) -> Path:
+        stat = audio.stat()
+        key = f"{audio.resolve()}\0{stat.st_size}\0{stat.st_mtime_ns}"
+        return self.directory / f"{hashlib.sha256(key.encode()).hexdigest()}.json"
+
+    def get(self, audio: Path) -> BeatResult:
+        """Cached beats, or detect and cache them. Raises AudioDecodeError."""
+        entry = self._entry_path(audio)
+        cached = parse_beat_result(_read_json_file(entry))
+        if cached is not None:
+            return cached
+        result = self.detect(audio)
+        atomic_write_text(entry, json.dumps(asdict(result)))
+        return result
+
+
+# --- projects --------------------------------------------------------------------------
+
+
+def _folder_of(path: object) -> Path:
+    if not isinstance(path, str) or not Path(path).is_absolute() or not Path(path).is_dir():
+        raise InvalidRequest("path には既存のフォルダの絶対パスを指定してください")
+    return Path(path).resolve()
+
+
+def _audio_path(folder: Path, relative: str) -> Path:
+    audio = resolve_file(folder, relative, AUDIO_EXTENSIONS)
+    if audio is None:
+        kinds = " / ".join(sorted(ext.removeprefix(".") for ext in AUDIO_EXTENSIONS))
+        raise ScriptError(
+            [f'audio: "{relative}" はフォルダの中の曲のファイル（{kinds}）にしてください']
+        )
+    return audio
+
+
+def _images_dir(folder: Path, relative: str) -> Path:
+    directory = resolve_dir(folder, relative)
+    if directory is None:
+        raise ScriptError([f'images: "{relative}" はフォルダの中のフォルダにしてください'])
+    return directory
+
+
+def _read_header_text(raw: bytes) -> tuple[object, Header]:
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ScriptError([f"{SCRIPT_NAME} が UTF-8 のテキストとして読めません"]) from error
+    data = load_json(text)
+    return data, read_header(data)
+
+
+def _image_names(folder: Path, raw: bytes) -> list[str]:
+    """The images the script points at, or none when its header cannot be read."""
+    try:
+        _, header = _read_header_text(raw)
+        return list_images(_images_dir(folder, header.images), folder)
+    except ScriptError:
+        return []
+
+
+def compute_version(raw: bytes, image_names: list[str]) -> str:
+    digest = hashlib.sha256(raw)
+    digest.update(b"\0")
+    digest.update(json.dumps(image_names, ensure_ascii=False).encode())
+    return digest.hexdigest()
+
+
+class Projects:
+    """Everything the project endpoints do, without HTTP. Methods block; call them from a
+    thread pool."""
+
+    def __init__(self, data_dir: Path, detect: Detector, clock: Clock = utc_now) -> None:
+        self.registry = Registry(data_dir / "projects.json", clock)
+        self.cache = BeatsCache(data_dir / "cache", detect)
+        # Serialises read-check-write of script files.
+        self._lock = threading.Lock()
+
+    def _script_path(self, id_: str) -> Path:
+        path = self.registry.find(id_)
+        if path is None:
+            raise ProjectNotFound(id_)
+        return path
+
+    def _beats(self, audio: Path) -> BeatResult:
+        try:
+            return self.cache.get(audio)
+        except AudioDecodeError as error:
+            raise ScriptError([f"audio: {error}"]) from error
+
+    def _version(self, script_path: Path) -> str:
+        raw = script_path.read_bytes()
+        return compute_version(raw, _image_names(script_path.parent, raw))
+
+    def open(self, path: object) -> dict[str, object]:
+        folder = _folder_of(path)
+        script_path = folder / SCRIPT_NAME
+        if script_path.is_file():
+            return {"id": self.registry.touch(script_path)}
+        candidates = {"audio": list_audio(folder, folder), "imageDirs": list_image_dirs(folder)}
+        return {"candidates": candidates}
+
+    def create(self, path: object, audio: object, images: object) -> str:
+        folder = _folder_of(path)
+        if not isinstance(audio, str) or not isinstance(images, str):
+            raise InvalidRequest("audio と images にはフォルダからの相対パスを書いてください")
+        try:
+            names = list_images(_images_dir(folder, images), folder)
+            beats = self._beats(_audio_path(folder, audio))
+        except ScriptError as error:
+            raise InvalidRequest(str(error)) from error
+        text = serialize(build_initial(audio, images, beats, names))
+        script_path = folder / SCRIPT_NAME
+        with self._lock:
+            if script_path.exists() or script_path.is_symlink():
+                raise Conflict(f"このフォルダにはもう {SCRIPT_NAME} があります")
+            atomic_write_text(script_path, text)
+        return self.registry.touch(script_path)
+
+    def recent(self) -> list[dict[str, object]]:
+        return [
+            {
+                "id": entry.id,
+                "name": entry.script_path.parent.name,
+                "path": str(entry.script_path.parent),
+                "openedAt": entry.opened_at,
+            }
+            for entry in self.registry.recent()
+        ]
+
+    def _inspect(self, folder: Path, raw: bytes, state: dict[str, object]) -> None:
+        """Fill `state` step by step; a ScriptError leaves what was found so far."""
+        data, header = _read_header_text(raw)
+        state["images"] = names = list_images(_images_dir(folder, header.images), folder)
+        state["audioName"] = header.audio
+        beats = self._beats(_audio_path(folder, header.audio))
+        state["beats"] = asdict(beats)
+        state["script"] = to_json(validate(data, beats, names))
+
+    def detail(self, id_: str) -> dict[str, object]:
+        script_path = self._script_path(id_)
+        self.registry.touch(script_path)
+        folder = script_path.parent
+        raw = script_path.read_bytes()
+        state: dict[str, object] = {
+            "audioName": None,
+            "images": [],
+            "beats": None,
+            "script": None,
+            "scriptError": None,
+        }
+        try:
+            self._inspect(folder, raw, state)
+        except ScriptError as error:
+            state["scriptError"] = str(error)
+        return {
+            "id": id_,
+            "name": folder.name,
+            "path": str(folder),
+            "version": compute_version(raw, _image_names(folder, raw)),
+            **state,
+        }
+
+    def version(self, id_: str) -> str:
+        return self._version(self._script_path(id_))
+
+    def _header(self, script_path: Path) -> Header:
+        try:
+            return _read_header_text(script_path.read_bytes())[1]
+        except ScriptError as error:
+            raise ProjectNotFound(script_path) from error
+
+    def audio_file(self, id_: str) -> Path:
+        script_path = self._script_path(id_)
+        try:
+            return _audio_path(script_path.parent, self._header(script_path).audio)
+        except ScriptError as error:
+            raise ProjectNotFound(id_) from error
+
+    def image_file(self, id_: str, name: str) -> Path:
+        script_path = self._script_path(id_)
+        folder = script_path.parent
+        try:
+            directory = _images_dir(folder, self._header(script_path).images)
+        except ScriptError as error:
+            raise ProjectNotFound(id_) from error
+        if name not in list_images(directory, folder):
+            raise ProjectNotFound(name)
+        return (directory / name).resolve()
+
+    def _checked_text(self, folder: Path, data: object) -> str:
+        header = read_header(data)
+        names = list_images(_images_dir(folder, header.images), folder)
+        beats = self._beats(_audio_path(folder, header.audio))
+        return serialize(validate(data, beats, names))
+
+    def save_script(self, id_: str, data: object, base_version: object) -> str:
+        """Validate and write the script unless the file changed since `base_version`."""
+        script_path = self._script_path(id_)
+        if not isinstance(base_version, str):
+            raise InvalidRequest("baseVersion には読み込んだときの version を書いてください")
+        try:
+            text = self._checked_text(script_path.parent, data)
+        except ScriptError as error:
+            raise InvalidRequest(str(error)) from error
+        with self._lock:
+            if self._version(script_path) != base_version:
+                raise Conflict("台本がほかの場所で変更されています。読み込み直してください")
+            atomic_write_text(script_path, text)
+            return self._version(script_path)
