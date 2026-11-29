@@ -170,7 +170,7 @@ def test_atomic_write_failure_keeps_the_old_file(
     target = tmp_path / "file.json"
     target.write_text("old")
 
-    def fail(*_: object) -> None:
+    def fail(*_: object, **__: object) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", fail)

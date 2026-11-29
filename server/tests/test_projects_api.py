@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from beat_cut_server import projects_api
+from beat_cut_server import projects as projects_module
 from beat_cut_server.app import DEFAULT_ALLOWED_ORIGINS, create_app
 from beat_cut_server.projects import Projects, project_id
 from beat_cut_server.projects_api import MAX_JSON_BYTES
@@ -472,17 +472,18 @@ def test_put_loses_to_an_edit_made_after_the_first_version_check(
 ) -> None:
     id_ = create(client, folder)
     detail = current(client, id_)
-    real_version = Projects._version
+    real_version = Projects._version_at
     external = '{"edited": "by hand"}\n'
+    script_path = folder / SCRIPT_NAME
 
-    def version_then_edit(self: Projects, script_path: Path) -> str:
-        version = real_version(self, script_path)
+    def version_then_edit(self: Projects, dir_fd: int, checked_folder: Path) -> str:
+        version = real_version(self, dir_fd, checked_folder)
         if script_path.read_text() != external:
             # an editor saves right after the first check passed
             script_path.write_text(external)
         return version
 
-    monkeypatch.setattr(Projects, "_version", version_then_edit)
+    monkeypatch.setattr(Projects, "_version_at", version_then_edit)
     response = put_script(client, id_, {**detail["script"], "cuts": []}, detail["version"])
 
     assert response.status_code == 409
@@ -626,15 +627,15 @@ def test_the_descriptor_is_closed_after_sending(
 ) -> None:
     id_ = create(client, folder)
     opened: list[int] = []
-    real_open = projects_api.open_regular
+    real_open = projects_module.open_inside
 
-    def recording_open(path: Path) -> tuple[int, int] | None:
-        result = real_open(path)
+    def recording_open(root: Path, path: Path) -> tuple[int, int] | None:
+        result = real_open(root, path)
         if result is not None:
             opened.append(result[0])
         return result
 
-    monkeypatch.setattr(projects_api, "open_regular", recording_open)
+    monkeypatch.setattr(projects_module, "open_inside", recording_open)
     assert client.get(f"/api/projects/{id_}/images/01.png", headers=HEADERS).content == b"img"
 
     (fd,) = opened
@@ -667,3 +668,56 @@ def test_a_failing_fstat_closes_the_descriptor_and_is_404(
     for fd in opened:
         with pytest.raises(OSError):
             real_fstat(fd)
+
+
+# --- directories swapped mid-request ------------------------------------------------------
+
+
+def test_an_images_dir_swapped_for_a_symlink_after_the_check_is_404(
+    client: TestClient, folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id_ = create(client, folder)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "01.png").write_bytes(b"secret")
+    real_image_file = Projects.image_file
+
+    def check_then_swap(self: Projects, id_: str, name: str) -> Path:
+        path = real_image_file(self, id_, name)
+        (folder / "panels").rename(folder / "panels-real")
+        (folder / "panels").symlink_to(outside)
+        return path
+
+    monkeypatch.setattr(Projects, "image_file", check_then_swap)
+    response = client.get(f"/api/projects/{id_}/images/01.png", headers=HEADERS)
+
+    assert response.status_code == 404
+    assert b"secret" not in response.content
+
+
+def test_a_project_folder_swapped_for_a_symlink_mid_put_is_not_written_through(
+    client: TestClient, folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    original = (folder / SCRIPT_NAME).read_text()
+    outside = tmp_path / "outside"
+    real_folder = tmp_path / "work-real"
+    real_checked_text = Projects._checked_text
+
+    def check_then_swap(self: Projects, checked_folder: Path, data: object) -> str:
+        text = real_checked_text(self, checked_folder, data)
+        # same files, so the version still matches, but in a folder we must not write to
+        outside.mkdir()
+        (outside / SCRIPT_NAME).write_text(original)
+        folder.rename(real_folder)
+        folder.symlink_to(outside)
+        return text
+
+    monkeypatch.setattr(Projects, "_checked_text", check_then_swap)
+    response = put_script(client, id_, {**detail["script"], "cuts": []}, detail["version"])
+
+    assert response.status_code == 404
+    assert (outside / SCRIPT_NAME).read_text() == original
+    assert sorted(p.name for p in outside.iterdir()) == [SCRIPT_NAME]
+    assert (real_folder / SCRIPT_NAME).read_text() == original

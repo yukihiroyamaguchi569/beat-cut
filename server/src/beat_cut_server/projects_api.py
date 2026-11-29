@@ -4,15 +4,13 @@ which touches the disk or detects beats, so it runs in the thread pool."""
 import json
 import mimetypes
 import os
-from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from starlette.types import Receive, Scope, Send
 
-from .materials import open_regular
-from .projects import Conflict, InvalidRequest, ProjectNotFound, Projects
+from .projects import Conflict, InvalidRequest, OpenedFile, ProjectNotFound, Projects
 
 MAX_JSON_BYTES = 1024 * 1024
 TOO_LARGE_MESSAGE = "リクエストが大きすぎます"
@@ -55,12 +53,9 @@ class DescriptorResponse(Response):
             os.close(self.fd)
 
 
-async def _serve(path: Path) -> DescriptorResponse:
-    opened = await run_in_threadpool(open_regular, path)
-    if opened is None:
-        raise ProjectNotFound(path)
-    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    return DescriptorResponse(*opened, media_type=media_type)
+def _respond(opened: OpenedFile) -> DescriptorResponse:
+    media_type = mimetypes.guess_type(opened.name)[0] or "application/octet-stream"
+    return DescriptorResponse(opened.fd, opened.size, media_type=media_type)
 
 
 def _projects(request: Request) -> Projects:
@@ -132,12 +127,12 @@ async def project_version(project_id: str, request: Request) -> dict[str, object
 
 @router.get("/{project_id}/audio")
 async def project_audio(project_id: str, request: Request) -> Response:
-    return await _serve(await run_in_threadpool(_projects(request).audio_file, project_id))
+    return _respond(await run_in_threadpool(_projects(request).open_audio, project_id))
 
 
 @router.get("/{project_id}/images/{name}")
 async def project_image(project_id: str, name: str, request: Request) -> Response:
-    return await _serve(await run_in_threadpool(_projects(request).image_file, project_id, name))
+    return _respond(await run_in_threadpool(_projects(request).open_image, project_id, name))
 
 
 @router.put("/{project_id}/script")

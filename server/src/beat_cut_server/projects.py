@@ -8,9 +8,10 @@ import hashlib
 import json
 import math
 import os
-import tempfile
+import secrets
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,7 +23,9 @@ from .materials import (
     list_audio,
     list_image_dirs,
     list_images,
-    open_regular,
+    open_file_at,
+    open_folder,
+    open_inside,
     resolve_dir,
     resolve_file,
 )
@@ -69,24 +72,50 @@ def project_id(script_path: Path) -> str:
     return hashlib.sha256(str(script_path).encode()).hexdigest()[:ID_LENGTH]
 
 
-def atomic_write_text(
-    path: Path, text: str, before_replace: Callable[[], None] | None = None
-) -> None:
-    """Write via a temp file in the same directory and os.replace, so readers never see
-    a half-written file. `before_replace` runs once the temp file is complete and may
-    raise to abandon the write."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+def _write_all(fd: int, text: str) -> None:
+    """Write `text` to `fd` and close it."""
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            out.write(text)
-        os.chmod(name, FILE_MODE)
+        view = memoryview(text.encode("utf-8"))
+        while view:
+            view = view[os.write(fd, view) :]
+    finally:
+        os.close(fd)
+
+
+def atomic_write_at(
+    dir_fd: int, name: str, text: str, before_replace: Callable[[], None] | None = None
+) -> None:
+    """Write `name` in the directory `dir_fd` via a temp file and os.replace, so readers
+    never see a half-written file. Everything is relative to `dir_fd`, so the directory
+    cannot be swapped for a link midway. `before_replace` runs once the temp file is
+    complete and may raise to abandon the write."""
+    temp = f".{name}.{secrets.token_hex(8)}.tmp"
+    fd = os.open(
+        temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE, dir_fd=dir_fd
+    )
+    try:
+        _write_all(fd, text)
         if before_replace is not None:
             before_replace()
-        os.replace(name, path)
-    except BaseException:
-        Path(name).unlink(missing_ok=True)
-        raise
+        os.replace(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    finally:
+        # already gone after a successful replace
+        _unlink_quietly(temp, dir_fd)
+
+
+def _unlink_quietly(name: str, dir_fd: int) -> None:
+    with suppress(FileNotFoundError):
+        os.unlink(name, dir_fd=dir_fd)
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """atomic_write_at for a file in our own data directory, creating the directory."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        atomic_write_at(dir_fd, path.name, text)
+    finally:
+        os.close(dir_fd)
 
 
 def exclusive_write_text(path: Path, text: str) -> None:
@@ -121,13 +150,42 @@ def is_script_file(path: Path) -> bool:
         return False
 
 
-def read_script_bytes(path: Path) -> bytes:
-    """The script's bytes, read without following a symlink. Raises ProjectNotFound."""
-    opened = open_regular(path)
+@contextmanager
+def folder_descriptor(folder: Path) -> Iterator[int]:
+    """A descriptor of the project folder, refusing a folder that became a symlink.
+    Raises ProjectNotFound."""
+    try:
+        dir_fd = open_folder(folder)
+    except (OSError, ValueError) as error:
+        raise ProjectNotFound(folder) from error
+    try:
+        yield dir_fd
+    finally:
+        os.close(dir_fd)
+
+
+def read_script_at(dir_fd: int) -> bytes:
+    """The script's bytes in the folder `dir_fd`, never through a symlink.
+    Raises ProjectNotFound."""
+    opened = open_file_at(dir_fd, SCRIPT_NAME)
     if opened is None:
-        raise ProjectNotFound(path)
+        raise ProjectNotFound(SCRIPT_NAME)
     with os.fdopen(opened[0], "rb") as file:
         return file.read()
+
+
+def read_script_bytes(script_path: Path) -> bytes:
+    with folder_descriptor(script_path.parent) as dir_fd:
+        return read_script_at(dir_fd)
+
+
+@dataclass(frozen=True)
+class OpenedFile:
+    """A checked file, opened for reading. Whoever receives it closes `fd`."""
+
+    fd: int
+    size: int
+    name: str
 
 
 # --- registry -------------------------------------------------------------------
@@ -318,9 +376,9 @@ class Projects:
         except AudioDecodeError as error:
             raise ScriptError([f"audio: {error}"]) from error
 
-    def _version(self, script_path: Path) -> str:
-        raw = read_script_bytes(script_path)
-        return compute_version(raw, _image_names(script_path.parent, raw))
+    def _version_at(self, dir_fd: int, folder: Path) -> str:
+        raw = read_script_at(dir_fd)
+        return compute_version(raw, _image_names(folder, raw))
 
     def open(self, path: object) -> dict[str, object]:
         folder = _folder_of(path)
@@ -402,7 +460,9 @@ class Projects:
         }
 
     def version(self, id_: str) -> str:
-        return self._version(self._script_path(id_))
+        folder = self._script_path(id_).parent
+        with folder_descriptor(folder) as dir_fd:
+            return self._version_at(dir_fd, folder)
 
     def _header(self, script_path: Path) -> Header:
         try:
@@ -428,6 +488,18 @@ class Projects:
             raise ProjectNotFound(name)
         return (directory / name).resolve()
 
+    def _open(self, folder: Path, path: Path) -> OpenedFile:
+        opened = open_inside(folder, path)
+        if opened is None:
+            raise ProjectNotFound(path)
+        return OpenedFile(fd=opened[0], size=opened[1], name=path.name)
+
+    def open_audio(self, id_: str) -> OpenedFile:
+        return self._open(self._script_path(id_).parent, self.audio_file(id_))
+
+    def open_image(self, id_: str, name: str) -> OpenedFile:
+        return self._open(self._script_path(id_).parent, self.image_file(id_, name))
+
     def _checked_text(self, folder: Path, data: object) -> str:
         header = read_header(data)
         names = list_images(_images_dir(folder, header.images), folder)
@@ -444,14 +516,18 @@ class Projects:
         except ScriptError as error:
             raise InvalidRequest(str(error)) from error
 
-        def check_unchanged() -> None:
-            if self._version(script_path) != base_version:
-                raise Conflict("台本がほかの場所で変更されています。読み込み直してください")
-
+        folder = script_path.parent
         # The lock keeps our own writes apart. Editors outside this process share no lock
         # with us, so the version is checked again right before the replace; the window
-        # left between that check and os.replace is accepted.
-        with self._lock:
+        # left between that check and os.replace is accepted. Reads and the write go
+        # through one descriptor of the folder, so a folder swapped for a link meanwhile
+        # is never written through.
+        with self._lock, folder_descriptor(folder) as dir_fd:
+
+            def check_unchanged() -> None:
+                if self._version_at(dir_fd, folder) != base_version:
+                    raise Conflict("台本がほかの場所で変更されています。読み込み直してください")
+
             check_unchanged()
-            atomic_write_text(script_path, text, before_replace=check_unchanged)
-            return self._version(script_path)
+            atomic_write_at(dir_fd, SCRIPT_NAME, text, before_replace=check_unchanged)
+            return self._version_at(dir_fd, folder)

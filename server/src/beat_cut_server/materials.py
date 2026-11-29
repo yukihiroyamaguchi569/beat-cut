@@ -92,12 +92,21 @@ def list_image_dirs(folder: Path) -> list[str]:
     return found + [name for name in subfolders if list_images(folder / name, folder)]
 
 
-def open_regular(path: Path) -> tuple[int, int] | None:
-    """A read-only descriptor and the size of `path` if it is a regular file and not itself
-    a symlink, or None. The caller closes the descriptor. Checking the opened descriptor
-    closes the gap between a check of the path and the read."""
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def open_folder(folder: Path) -> int:
+    """A descriptor of `folder`, refusing a symlink in its last component. Raises OSError
+    (or ValueError for a NUL byte)."""
+    return os.open(folder, DIR_FLAGS)
+
+
+def open_file_at(dir_fd: int, name: str) -> tuple[int, int] | None:
+    """A read-only descriptor and the size of `name` in `dir_fd` if it is a regular file
+    and not a symlink, or None. The caller closes the descriptor. Checking the opened
+    descriptor closes the gap between a check of the path and the read."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
     except (OSError, ValueError):
         return None
     try:
@@ -109,3 +118,33 @@ def open_regular(path: Path) -> tuple[int, int] | None:
         os.close(fd)
         return None
     return fd, info.st_size
+
+
+def open_inside(root: Path, target: Path) -> tuple[int, int] | None:
+    """Open `target` (a resolved path inside the resolved `root`) like open_file_at, walking
+    from `root` one directory at a time without following any symlink, so a directory
+    swapped for a link after the check cannot lead outside. A resolved path has no links,
+    so legitimately linked materials still open. None when anything is off."""
+    try:
+        parts = target.relative_to(root).parts
+    except ValueError:
+        return None
+    if not parts:
+        return None
+    try:
+        dir_fd = open_folder(root)
+    except (OSError, ValueError):
+        return None
+    try:
+        for name in parts[:-1]:
+            parent, dir_fd = dir_fd, -1
+            try:
+                dir_fd = os.open(name, DIR_FLAGS, dir_fd=parent)
+            finally:
+                os.close(parent)
+        return open_file_at(dir_fd, parts[-1])
+    except (OSError, ValueError):
+        return None
+    finally:
+        if dir_fd >= 0:
+            os.close(dir_fd)
