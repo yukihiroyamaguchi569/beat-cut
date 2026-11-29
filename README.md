@@ -80,3 +80,17 @@ npm run verify   # Prettier のチェック、ESLint、型チェック、テス�
 `POST /api/export` が、曲・画像・カット表（画像ごとの表示フレーム数）を受け取り、FFmpeg で MP4（1920×1080、H.264、AAC）を作って返します。画像は縦横比を保って収め、余白は黒です。表示時間は秒ではなくフレーム数で渡すので、指定したフレームちょうどで切り替わります。画面の「MP4 を書き出す」ボタンがこれを呼びます。
 
 上限: 動画は 30 分、fps は 60、画像は 200 枚、カットは 2000 個、アップロードは合計 500 MiB、書き出しは 600 秒まで。
+
+## LLM から台本を編集する
+
+台本 `beat-cut.json`（素材のフォルダに置く、どの拍でどの画像に切り替えるかを書いた JSON）は、Claude Code などの LLM からも直せます。リポジトリのルートで次のコマンドを使います。パスはフォルダでも `beat-cut.json` でもよく、相対パスはコマンドを打ったディレクトリから数えます（`npm run` 経由なら `INIT_CWD`、`uv` を直接使うならシェルの `PWD` で、元の場所を知ります）。
+
+```bash
+npm run -s script -- init <フォルダ> [--audio 曲] [--images 画像のフォルダ]  # 最初の台本を作る（既存の台本は上書きしない）
+npm run -s script -- check <フォルダ>         # 台本に誤りがないか確かめる。誤りがあれば終了コード 1
+npm run -s script -- beats <フォルダ> [--json] # 拍ごとの「小節:拍」・時刻・カットと、使える画像を出す
+```
+
+`npm run script` は `uv --directory server run beat-cut` を呼びます。拍の検出結果は、画面と同じく `~/.beat-cut/cache`（`BEAT_CUT_DATA_DIR` で変更可）に置きます。
+
+Claude Code では、プロジェクトのスキル [`.claude/skills/beat-cut/SKILL.md`](.claude/skills/beat-cut/SKILL.md) が、「台本を直して」「サビは 2 拍ごとに切り替えて」のような依頼で、書式と手順（`beats` で位置を見る → `beat-cut.json` を直す → `check`）を読み込みます。
