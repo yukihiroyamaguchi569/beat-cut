@@ -100,7 +100,11 @@ def open_regular(path: Path) -> tuple[int, int] | None:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except (OSError, ValueError):
         return None
-    info = os.fstat(fd)
+    try:
+        info = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        return None
     if not stat.S_ISREG(info.st_mode):
         os.close(fd)
         return None

@@ -640,3 +640,30 @@ def test_the_descriptor_is_closed_after_sending(
     (fd,) = opened
     with pytest.raises(OSError):
         os.fstat(fd)
+
+
+def test_a_failing_fstat_closes_the_descriptor_and_is_404(
+    client: TestClient, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id_ = create(client, folder)
+    real_open, real_fstat = os.open, os.fstat
+    opened: list[int] = []
+
+    def recording_open(*args: object, **kwargs: object) -> int:
+        fd = real_open(*args, **kwargs)  # type: ignore[arg-type]
+        opened.append(fd)
+        return fd
+
+    def failing_fstat(fd: int) -> os.stat_result:
+        raise OSError("fstat failed")
+
+    monkeypatch.setattr(os, "open", recording_open)
+    monkeypatch.setattr(os, "fstat", failing_fstat)
+    response = client.get(f"/api/projects/{id_}/images/01.png", headers=HEADERS)
+    monkeypatch.undo()
+
+    assert response.status_code == 404
+    assert opened
+    for fd in opened:
+        with pytest.raises(OSError):
+            real_fstat(fd)
