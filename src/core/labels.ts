@@ -1,5 +1,4 @@
 import { beatIndexAt, formatBarBeat } from './bars'
-import type { Cut } from './cutTable'
 
 /** "0:17.9": minutes and seconds to a tenth. */
 export function formatClock(seconds: number): string {
@@ -32,29 +31,4 @@ export function materialSummary(input: MaterialSummaryInput): string {
     `${Math.round(input.tempo)} BPM`,
     `拍 ${input.beatCount} 個`,
   ].join(' ・ ')
-}
-
-export interface CutBeats {
-  /** The beat the cut's image switches on. */
-  start: number
-  /** Beats until the next image, or until the beats end for the last one. */
-  length: number
-}
-
-/**
- * Where each cut starts and how long it lasts, in beats. Cut `imageIndex` k comes from the
- * k-th switch; switches past `imageCount` do nothing, so the last image runs to `beatCount`.
- */
-export function cutBeats(
-  cuts: readonly Pick<Cut, 'imageIndex'>[],
-  switches: readonly number[],
-  imageCount: number,
-  beatCount: number,
-): CutBeats[] {
-  return cuts.map((cut) => {
-    // Every cut comes from a switch; the fallback only keeps the rows lined up with the cuts.
-    const start = switches[cut.imageIndex] ?? beatCount
-    const next = cut.imageIndex + 1 < imageCount ? switches[cut.imageIndex + 1] : undefined
-    return { start, length: (next ?? beatCount) - start }
-  })
 }

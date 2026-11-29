@@ -216,29 +216,6 @@ button:disabled {
   margin-top: 12px;
 }
 
-table {
-  border-collapse: collapse;
-  width: 100%;
-}
-
-th,
-td {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-}
-
-th {
-  color: var(--muted);
-  font-weight: normal;
-  font-size: 0.85rem;
-}
-
-.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
 .thumb {
   display: block;
   width: 64px;
@@ -283,25 +260,6 @@ th {
   margin: 6px 0 0;
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-.cuts-scroll {
-  max-height: 45vh;
-  overflow-y: auto;
-}
-
-.cuts thead th {
-  position: sticky;
-  top: 0;
-  background: var(--panel);
-}
-
-.cuts tbody tr {
-  cursor: pointer;
-}
-
-.cuts tbody tr.active {
-  background: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 .sequence-scroll {

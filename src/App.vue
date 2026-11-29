@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { fetchBeats } from './api/beats'
 import AppHeader from './components/AppHeader.vue'
-import CutTable from './components/CutTable.vue'
+import ImageSequence from './components/ImageSequence.vue'
 import MaterialsPanel from './components/MaterialsPanel.vue'
 import PreviewPlayer from './components/PreviewPlayer.vue'
 import TimelineGrid from './components/TimelineGrid.vue'
@@ -13,6 +13,7 @@ import { FPS, planCutsFromSwitches } from './core/cutPlan'
 import { pickImageFiles } from './core/imageFiles'
 import { materialSummary, nowLabel } from './core/labels'
 import { cutIndexAt, cutSeekTime } from './core/playhead'
+import { initialSequence, resolveCuts } from './core/sequence'
 import { beatsBeforeEnd } from './core/timelineCells'
 import { useClicks } from './composables/useClicks'
 import { useExport } from './composables/useExport'
@@ -23,6 +24,8 @@ import { useWaveform } from './composables/useWaveform'
 
 const audio = shallowRef<File>()
 const images = shallowRef<{ name: string; url: string; file: File }[]>([])
+/** Indices into `images` in the order they are shown; the k-th switch shows sequence[k]. */
+const sequence = ref<number[]>([])
 const analysis = shallowRef<BeatsResult>()
 /** The song whose beats are being fetched. */
 const pendingAudio = shallowRef<File>()
@@ -40,7 +43,7 @@ const switchableBeats = computed(() => beatsBeforeEnd(beats.value, analysis.valu
 const { switches, edit: editSwitches } = useSwitches(
   analysis,
   computed(() => switchableBeats.value.length),
-  computed(() => images.value.length),
+  computed(() => sequence.value.length),
   density,
 )
 const { origin, setOrigin } = useOrigin(
@@ -54,7 +57,7 @@ const plan = computed(() =>
         beats: analysis.value.beats,
         density: density.value,
         switches: switches.value,
-        imageCount: images.value.length,
+        imageCount: sequence.value.length,
         duration: analysis.value.duration,
       })
     : undefined,
@@ -67,7 +70,8 @@ const cuts = computed(() => (plan.value?.ok ? plan.value.cuts : []))
 const activeIndex = computed(() => cutIndexAt(cuts.value, playback.currentTime.value, FPS))
 const activeImageUrl = computed(() => {
   const cut = cuts.value[activeIndex.value]
-  return cut && images.value[cut.imageIndex]?.url
+  const image = cut && sequence.value[cut.imageIndex]
+  return image === undefined ? undefined : images.value[image]?.url
 })
 
 const summary = computed(() =>
@@ -104,7 +108,7 @@ function exportCuts(): void {
   void exporter.start(
     audio.value,
     images.value.map((image) => image.file),
-    cuts.value,
+    resolveCuts(cuts.value, sequence.value),
     FPS,
   )
 }
@@ -131,6 +135,7 @@ function selectImages(files: File[]): void {
     url: URL.createObjectURL(file),
     file,
   }))
+  sequence.value = initialSequence(images.value.length)
 }
 
 async function analyze(): Promise<void> {
@@ -189,13 +194,12 @@ onBeforeUnmount(revokeImages)
           @toggle="togglePlayback"
           @seek="playback.seek"
         />
-        <CutTable
+        <ImageSequence
           :plan="plan"
           :images="images"
+          :sequence="sequence"
           :active-index="activeIndex"
-          :switches="switches"
-          :beat-count="switchableBeats.length"
-          :origin="origin"
+          @change="sequence = $event"
           @seek="seekToCut"
         />
       </div>
@@ -203,7 +207,7 @@ onBeforeUnmount(revokeImages)
         <TimelineGrid
           :beats="switchableBeats"
           :switches="switches"
-          :image-count="images.length"
+          :image-count="sequence.length"
           :current-time="playback.currentTime.value"
           :origin="origin"
           :duration="analysis.duration"
