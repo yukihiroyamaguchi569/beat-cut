@@ -1,6 +1,7 @@
+import errno
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from beat_cut_server.projects import (
     ProjectNotFound,
     Projects,
     Registry,
+    WriteFailed,
     atomic_write_text,
     default_data_dir,
     exclusive_write_at,
@@ -517,3 +519,129 @@ def test_resolve_errors_mean_not_usable(
 
     monkeypatch.setattr(Path, "resolve", fail)
     assert resolve_inside(root, "song.mp3") is None
+
+
+# --- filesystems without hard links -------------------------------------------------------
+
+
+@pytest.fixture(params=[errno.EPERM, errno.ENOTSUP])
+def no_hard_links(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> int:
+    code = request.param
+
+    def refuse(*_: object, **__: object) -> None:
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(os, "link", refuse)
+    return code
+
+
+def test_create_falls_back_when_hard_links_are_unsupported(
+    tmp_path: Path, no_hard_links: int
+) -> None:
+    folder = make_folder(tmp_path)
+    projects = make_projects(tmp_path)
+
+    id_ = projects.create(str(folder), "song.mp3", "panels")
+
+    assert projects.detail(id_)["scriptError"] is None
+    assert sorted(p.name for p in folder.iterdir()) == [SCRIPT_NAME, "panels", "song.mp3"]
+
+
+def test_fallback_refuses_an_existing_file(tmp_path: Path, dir_fd: int, no_hard_links: int) -> None:
+    target = tmp_path / SCRIPT_NAME
+    target.write_text("old")
+
+    with pytest.raises(FileExistsError):
+        exclusive_write_at(dir_fd, SCRIPT_NAME, "new")
+    assert target.read_text() == "old"
+    assert [p.name for p in tmp_path.iterdir()] == [SCRIPT_NAME]
+
+
+def test_create_with_fallback_is_a_conflict_for_a_file_that_appears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_hard_links: int
+) -> None:
+    folder = make_folder(tmp_path)
+    script = folder / SCRIPT_NAME
+    script.write_text("written by someone else")
+    real_exists, real_is_symlink = Path.exists, Path.is_symlink
+    monkeypatch.setattr(Path, "exists", lambda p, **kw: p != script and real_exists(p, **kw))
+    monkeypatch.setattr(Path, "is_symlink", lambda p: p != script and real_is_symlink(p))
+
+    with pytest.raises(Conflict):
+        make_projects(tmp_path).create(str(folder), "song.mp3", "panels")
+    assert script.read_text() == "written by someone else"
+
+
+@pytest.mark.parametrize("replaced_meanwhile", [False, True])
+def test_fallback_write_failure_removes_only_its_own_file(
+    tmp_path: Path,
+    dir_fd: int,
+    monkeypatch: pytest.MonkeyPatch,
+    no_hard_links: int,
+    replaced_meanwhile: bool,
+) -> None:
+    target = tmp_path / SCRIPT_NAME
+    real_write = os.write
+    calls: list[int] = []
+
+    def fail_in_fallback(fd: int, data: bytes) -> int:
+        calls.append(fd)
+        if len(calls) == 1:  # the temp file
+            return real_write(fd, data)
+        if replaced_meanwhile:
+            target.unlink()
+            target.write_text("theirs")
+        raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(os, "write", fail_in_fallback)
+    with pytest.raises(OSError, match="disk full"):
+        exclusive_write_at(dir_fd, SCRIPT_NAME, "ours")
+    monkeypatch.undo()
+
+    if replaced_meanwhile:
+        assert target.read_text() == "theirs"
+        assert [p.name for p in tmp_path.iterdir()] == [SCRIPT_NAME]
+    else:
+        assert list(tmp_path.iterdir()) == []
+
+
+# --- folders we cannot write to ------------------------------------------------------------
+
+
+@pytest.fixture
+def read_only(tmp_path: Path) -> Iterator[Callable[[Path], None]]:
+    locked: list[Path] = []
+
+    def lock(path: Path) -> None:
+        path.chmod(0o555)
+        locked.append(path)
+
+    yield lock
+    for path in locked:
+        path.chmod(0o755)
+
+
+def test_create_in_a_read_only_folder_is_a_readable_error(
+    tmp_path: Path, read_only: Callable[[Path], None]
+) -> None:
+    folder = make_folder(tmp_path)
+    read_only(folder)
+
+    with pytest.raises(WriteFailed, match="書き込めません"):
+        make_projects(tmp_path).create(str(folder), "song.mp3", "panels")
+    assert not (folder / SCRIPT_NAME).exists()
+
+
+def test_save_in_a_read_only_folder_is_a_readable_error(
+    tmp_path: Path, read_only: Callable[[Path], None]
+) -> None:
+    folder = make_folder(tmp_path)
+    projects = make_projects(tmp_path)
+    id_ = projects.create(str(folder), "song.mp3", "panels")
+    detail = projects.detail(id_)
+    before = (folder / SCRIPT_NAME).read_text()
+    read_only(folder)
+
+    with pytest.raises(WriteFailed, match="書き込めません"):
+        projects.save_script(id_, {**detail["script"], "cuts": []}, detail["version"])
+    assert (folder / SCRIPT_NAME).read_text() == before

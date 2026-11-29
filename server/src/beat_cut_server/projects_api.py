@@ -10,7 +10,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from starlette.types import Receive, Scope, Send
 
-from .projects import Conflict, InvalidRequest, OpenedFile, ProjectNotFound, Projects
+from .projects import (
+    Conflict,
+    InvalidRequest,
+    OpenedFile,
+    ProjectNotFound,
+    Projects,
+    WriteFailed,
+)
 
 MAX_JSON_BYTES = 1024 * 1024
 TOO_LARGE_MESSAGE = "リクエストが大きすぎます"
@@ -21,6 +28,7 @@ ERROR_STATUS: dict[type[Exception], int] = {
     ProjectNotFound: 404,
     InvalidRequest: 400,
     Conflict: 409,
+    WriteFailed: 500,
 }
 
 router = APIRouter(prefix="/api/projects")

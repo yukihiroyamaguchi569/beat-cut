@@ -4,6 +4,7 @@ Side effects sit behind injectable boundaries (data directory, clock, beat detec
 tests run against tmp_path with fakes.
 """
 
+import errno
 import hashlib
 import json
 import math
@@ -45,6 +46,8 @@ Clock = Callable[[], datetime]
 Detector = Callable[[Path], BeatResult]
 ID_LENGTH = 16
 FILE_MODE = 0o644
+# os.link fails with these where the filesystem has no hard links (exFAT, FAT, some shares)
+NO_HARD_LINKS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP})
 
 
 class ProjectNotFound(Exception):
@@ -57,6 +60,19 @@ class InvalidRequest(Exception):
 
 class Conflict(Exception):
     """The request clashes with what is on disk. The message is user-facing."""
+
+
+class WriteFailed(Exception):
+    """The script could not be written (read-only folder, no permission, disk full).
+    The message is user-facing."""
+
+
+def _write_failed(error: OSError) -> WriteFailed:
+    reason = error.strerror or type(error).__name__
+    return WriteFailed(
+        f"{SCRIPT_NAME} を書き込めませんでした（{reason}）。"
+        "フォルダが読み取り専用でないか、書き込みの権限があるかを確かめてください"
+    )
 
 
 def default_data_dir() -> Path:
@@ -72,12 +88,16 @@ def project_id(script_path: Path) -> str:
     return hashlib.sha256(str(script_path).encode()).hexdigest()[:ID_LENGTH]
 
 
+def _write_fd(fd: int, text: str) -> None:
+    view = memoryview(text.encode("utf-8"))
+    while view:
+        view = view[os.write(fd, view) :]
+
+
 def _write_all(fd: int, text: str) -> None:
     """Write `text` to `fd` and close it."""
     try:
-        view = memoryview(text.encode("utf-8"))
-        while view:
-            view = view[os.write(fd, view) :]
+        _write_fd(fd, text)
     finally:
         os.close(fd)
 
@@ -134,13 +154,51 @@ def exclusive_write_at(dir_fd: int, name: str, text: str) -> None:
 
     The full text goes to a temp file first and is then published with os.link, which
     fails with FileExistsError when the name exists (also as a symlink). So the name never
-    shows a partial file, and a failure only ever removes our own temp file.
+    shows a partial file, and a failure only ever removes our own temp file. Where the
+    filesystem has no hard links, _create_in_place is used instead.
     """
     temp = _write_temp(dir_fd, name, text)
     try:
         os.link(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except OSError as error:
+        if error.errno not in NO_HARD_LINKS:
+            raise
+        linked = False
+    else:
+        linked = True
     finally:
         _unlink_quietly(temp, dir_fd)
+    if not linked:
+        _create_in_place(dir_fd, name, text)
+
+
+def _create_in_place(dir_fd: int, name: str, text: str) -> None:
+    """Exclusive create under the final name, for filesystems without hard links. A reader
+    may see the file while it is written. On failure only the file this call created is
+    removed: one that replaced it meanwhile has another inode and is left alone."""
+    fd = os.open(
+        name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE, dir_fd=dir_fd
+    )
+    try:
+        created = os.fstat(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        _write_fd(fd, text)
+        os.fsync(fd)
+    except BaseException:
+        _unlink_if_same(dir_fd, name, created)
+        raise
+    finally:
+        os.close(fd)
+
+
+def _unlink_if_same(dir_fd: int, name: str, created: os.stat_result) -> None:
+    with suppress(OSError):
+        current = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        if (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino):
+            os.unlink(name, dir_fd=dir_fd)
 
 
 def _read_json_file(path: Path) -> object:
@@ -423,6 +481,8 @@ class Projects:
                 exclusive_write_at(dir_fd, SCRIPT_NAME, text)
         except FileExistsError as error:
             raise exists from error
+        except OSError as error:
+            raise _write_failed(error) from error
         return self.registry.touch(script_path)
 
     def recent(self) -> list[dict[str, object]]:
@@ -539,5 +599,8 @@ class Projects:
                     raise Conflict("台本がほかの場所で変更されています。読み込み直してください")
 
             check_unchanged()
-            atomic_write_at(dir_fd, SCRIPT_NAME, text, before_replace=check_unchanged)
+            try:
+                atomic_write_at(dir_fd, SCRIPT_NAME, text, before_replace=check_unchanged)
+            except OSError as error:
+                raise _write_failed(error) from error
             return self._version_at(dir_fd, folder)

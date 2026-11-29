@@ -721,3 +721,27 @@ def test_a_project_folder_swapped_for_a_symlink_mid_put_is_not_written_through(
     assert (outside / SCRIPT_NAME).read_text() == original
     assert sorted(p.name for p in outside.iterdir()) == [SCRIPT_NAME]
     assert (real_folder / SCRIPT_NAME).read_text() == original
+
+
+def test_read_only_folder_gives_a_readable_json_error(client: TestClient, folder: Path) -> None:
+    id_ = create(client, folder)
+    detail = current(client, id_)
+    other = folder.parent / "other"
+    other.mkdir()
+    (other / "song.mp3").write_bytes(b"audio")
+    folder.chmod(0o555)
+    other.chmod(0o555)
+    try:
+        put = put_script(client, id_, {**detail["script"], "cuts": []}, detail["version"])
+        created = client.post(
+            "/api/projects",
+            json={"path": str(other), "audio": "song.mp3", "images": "."},
+            headers=HEADERS,
+        )
+    finally:
+        folder.chmod(0o755)
+        other.chmod(0o755)
+
+    for response in (put, created):
+        assert response.status_code == 500
+        assert "書き込めません" in response.json()["detail"]
